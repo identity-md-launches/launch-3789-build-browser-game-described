@@ -1,56 +1,80 @@
-# Tokies game template
+# KILN DEEP
 
-A Vite + Three.js starting point for the 3D browser games that launch on Tokies.
-A game built on it runs in a sandboxed frame with no network, generates everything
-it shows and plays in the browser, and works on keyboard and mouse, touch and controller.
+A 3D browser game. You are a ceramic robot climbing down the lava tubes of a cooling volcano.
+Gather twelve glaze crystals while heat cracks your shell, shelter in cold vents, grapple over the
+wide lava breaks, then outrun the collapsing roof back up to daylight.
 
-The sample game is Lamplight: a lamplighter crossing a fogbound ruin at night.
+Built on the Tokies game template: Vite, TypeScript and Three.js. Everything the game shows and
+plays is generated in code. There are no image, model, font or audio files, and nothing is
+downloaded.
 
-## Run it
+## How to play
+
+| | Keyboard and mouse | Touch | Controller |
+| --- | --- | --- | --- |
+| Move | W A S D or arrows | On-screen stick | Left stick |
+| Look | Mouse, or I J K L | Drag the view | Right stick |
+| Grapple | F or left click | Grapple button | Right trigger |
+| Jump | Space | Jump button | A |
+| Dash | Shift | Dash button | B |
+
+- **Heat** rises the whole time, faster the deeper you are. A full heat meter cracks the shell.
+  Stand in a blue **cold vent** to cool down; each vent holds a limited breath of cold air and
+  slowly refills.
+- **Lava** breaks the floor. Jump the short breaks. At the wide ones a ring hangs from the roof:
+  when it lights up, grapple to swing across. Falling in burns the shell and puts you back on solid
+  ground.
+- **Slag crawlers** charge when you come near. Dash straight through one to shatter it.
+- **Lava spouts** bubble before they erupt from the side channels.
+- With **twelve crystals** the roof starts to fall. Run back up to the mouth before the collapse
+  catches you; watch for red rings where rocks will land.
+- You lose if the shell breaks or the roof catches you. Standing still loses in about 80 seconds.
+- Difficulty: **Cooling** (default) or **Molten** (heat builds faster, hits hurt more, the collapse
+  is quicker).
+
+## Install, preview, rebuild
+
+Requires Node 18 or later.
 
 ```bash
-npm install
+npm ci            # install the locked dependencies
+npm run dev       # development server with hot reload
+npm run build     # production build into dist/
+npx vite preview  # serve the built dist/ locally
+npx tsc --noEmit -p .   # typecheck
 ```
 
-```bash
-npm run dev
-```
+`dist/` is committed so the site can be served as it is from any static host or gateway subpath.
+Asset URLs are relative (`./assets/…`, Vite `base: './'`). The template's `.gitignore` excludes
+`dist/`, so after rebuilding, stage it with `git add -f dist`.
 
-```bash
-npm run build
-```
+## How the code is split
 
-## How it is split
+- `src/game` is the game, the only folder a game build changes:
+  - `index.ts`: the rules of a run and the `GameDefinition`
+  - `level.ts`: the tube's layout as numbers, plus collision
+  - `world.ts`: the cave, lava shader, crystals, vents and grapple rings
+  - `robot.ts`: the player model
+  - `foes.ts`: crawlers, spouts and the collapse
+  - `audio.ts`: synthesised sound
+  - `textures.ts`: canvas-painted textures
+  - `overlay.ts` and `hudroom.ts`: HUD canvas markers, laid out from `kit.hud.layout()`
+  - `particles.ts`: one pooled point system
+  - `items.json`: empty; the game has no items
+- `src/platform` is the protected platform kit: renderer, frame loop, input, menus, HUD, audio
+  output and saved settings. `src/platform/kit/types.ts` is the contract.
+- [TEMPLATE_RULES.md](TEMPLATE_RULES.md) lists the rules a game must follow.
 
-- `src/platform/kit` is the platform kit. It owns the renderer, the frame loop, all
-  input, the title, pause, settings, controls and end screens, the audio output and
-  saved settings. It is read-only.
-- `src/game` is the game: the world, the play, the look and the sound, plus
-  `items.json`, the list of its items (empty for a new game). It is the only folder
-  a build may change.
-- `src/platform/kit/types.ts` is the contract between the two.
-- `examples/items/src/game` is not part of any build. It holds the three files of the
-  sample game that differ once it has items (`index.ts`, `robot.ts`, `items.json`),
-  with every place items touch marked `ITEMS`, for a later items job to read. To run
-  it, copy the three over `src/game`.
+## Validation
 
-## Rules for anyone building on this
+Full record: [VALIDATION.md](VALIDATION.md). Design record: [DESIGN.md](DESIGN.md).
 
-Read [TEMPLATE_RULES.md](TEMPLATE_RULES.md) first. In short:
-
-- Change only `src/game/**`. Everything else is replaced with the original before
-  the game is built and published, so edits elsewhere are thrown away.
-- No asset files. Geometry, textures and sound are generated in code.
-- No wallet access, no network requests, no links out, no storage, no new
-  dependencies, no engine plumbing of its own. Games that try are rejected.
-- The game is 3D, has a goal that can be won and lost, lasts 3 to 8 minutes, and
-  a player who does nothing loses within two minutes.
-- A new game has no items: `src/game/items.json` is an empty list and nothing in
-  the game is sold, locked or held back. Items (skins, perks, one paid continue)
-  come only from a later items job, which is given the list. The host page sells
-  them; the game only asks `kit.owns(id)` and handles `resume()`. The game is always
-  fully playable with no item owned, and items never pay anything back.
-- The source is read by machine before a game is shown: no page globals, no member
-  looked up by a computed name, no `any`. TEMPLATE_RULES.md has the list.
-- The game is scored for quality on six lines (world, play, feel, sound,
-  presentation, fit) and must reach the bar on every one.
+- `npx tsc --noEmit -p .`: no errors.
+- `npm run build`: succeeds; JS bundle 791.8 kB (216.8 kB gzip).
+- Game logic, in a Node harness that runs the real `src/game` code with a stubbed kit:
+  - Doing nothing loses at 78.5 s (Cooling) and 62.8 s (Molten).
+  - A scripted bot won 5 of 6 full runs, collecting 12 crystals and escaping.
+  - Progress never went down, and health and progress stayed between 0 and 1.
+- **Not performed:** any in-browser check (screenshots, viewport widths, contrast) and the design
+  probe. Chromium cannot start on the build machine because a system library (`libglib-2.0`) is
+  missing.
