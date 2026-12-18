@@ -2,7 +2,16 @@
 
 KILN DEEP is a real-time 3D browser game. A glazed ceramic robot climbs down the lava tubes of a
 cooling volcano, gathers twelve glaze crystals while heat cracks its shell, then outruns a
-collapsing roof back to daylight. This document records what the final source implements, so a
+collapsing roof back to daylight. Stage 2 adds frost (bottled at vents, spent to cool off, freeze
+foes and crust over lava), cinder moths that hunt a hot shell, a glowing-shell risk and reward,
+crystal weight, and five named stretches of tube.
+
+A run has a shape. **The Throat** (0–100 m) teaches by play: one notice per new thing, said as the
+robot reaches it (vent, jump, crawler, grapple), naming the control for the device in use. **Ember
+Galleries** (100–200 m) bring the first moth nest and hotter rock. **Glass Halls** (200–290 m) and
+**The Crucible** (290–380 m) add more crawlers, spouts and moths. **Kiln Heart** (380–460 m) is the
+hottest stretch. Only eight of the twenty crystals lie above The Crucible, so the twelfth is always
+deep. The peak is the escape: the roof falls behind the robot all the way back to the mouth. This document records what the final source implements, so a
 later stage can add to it without breaking its look.
 
 The game is split in two and the split decides where a design change can go:
@@ -48,6 +57,10 @@ In-world palette (code constants, linear colour where values exceed 1, which the
 | Crystals | HSL hues 0.58, 0.47, 0.02, 0.72 (cobalt, celadon, copper red, violet) | `world.ts` `hues` |
 | Grapple cable and ring highlight | `(0.6, 2, 2.4)` / emissive `(0.2, 0.8, 1)` | `index.ts`, `world.ts` |
 | Rock-fall warning ring | `(2.4, 0.3, 0.1)` | `src/game/foes.ts` |
+| Cinder moths | body `(3, 1.2, 0.3)`, glow sprite `(1, 0.55, 0.15)`, wings `#2a1a14` with orange emissive | `foes.ts` |
+| Frozen crawler shell | `#bfeaff`, emissive `(0.3, 0.8, 1.4)`, 55% opacity | `foes.ts` `iceMaterial` |
+| Frost crust and burst ring | crust `#9fb4c0`, emissive `(0.25, 0.65, 1)` warming to orange as it melts; ring `(0.8, 1.8, 2.6)` | `src/game/frost.ts` |
+| Action light pulse | one point light (range 11 m) set to the colour of what happened: blue for frost and bottling, orange-red for hits and lava, the crystal's own hue, cyan for grapple and dash; strength × 0.4, halved under reduced motion | `index.ts` `flashAt` |
 
 HUD canvas colours (`src/game/index.ts` markers, drawn by `src/game/overlay.ts`):
 crystal markers `rgba(120, 220, 230, 0.95)`, vent marker `rgba(110, 190, 255, 0.95)`, the way out
@@ -105,13 +118,13 @@ you can use).
 | Component | Source | Use and states |
 | --- | --- | --- |
 | Objective line | `kit.hud.objective` from `index.ts` | "Find glaze crystals: n of 12" while descending, "Outrun the collapse to the mouth" after |
-| Meters | `kit.hud.meter('shell' / 'heat')` | Shell (health) and Heat, 0 to 1 |
-| Counters | `kit.hud.counter` | Crystals, Depth (or Roof behind during the escape), Score, and "Ring in reach" with the control to press (F or click / Right trigger / Tap Grapple), shown only while a ring is reachable |
-| Notices | `kit.hud.say` | One-line teaching and event messages (first crystal, overheating, dry vent, lava burn, collapse) |
+| Meters | `kit.hud.meter('shell' / 'heat' / 'frost')` | Shell (health), Heat (label becomes "Heat: glowing" at 60% and above), and "Frost n/3" whose bar also fills while a charge is being bottled |
+| Counters | `kit.hud.counter` | Crystals, depth labelled with the current stretch's name ("The Throat 84 m"; "Roof behind 22 m" during the escape), Score, and "Ring in reach" with the control to press (F or click / Right trigger / Tap Grapple), shown only while a ring is reachable |
+| Notices | `kit.hud.say` | One-line teaching and event messages: each stretch's name and line, one teaching hint per new thing (vent, jump, crawler, grapple, frost, moths, glowing, fired glaze, crust), event lines (overheating, dry vent, lava burn, crust melting, collapse) and the answer to an action that cannot be done now ("No ring in reach…", "No frost bottled…") |
 | Markers | `overlay.ts` `Marker` | Nearest three crystals; nearest charged vent when heat > 60% (pulses when > 85%); the mouth during the escape |
 | Grapple ring | `overlay.ts` `channel` | A ring around the reachable anchor; the anchor itself also glows |
-| Touch buttons | kit, named by `gameDefinition.actions` | Grapple (primary), Jump, Dash |
-| Difficulty | kit title screen, `gameDefinition.options` | Cooling (default) and Molten |
+| Touch buttons | kit, named by `gameDefinition.actions` | Grapple (primary), Jump, Dash, Frost (use: E, controller X) |
+| Difficulty | kit title screen, `gameDefinition.options` | Cooling (default) and Molten. Molten: heat ×1.25, hits ×1.3, no starting frost, moths hunt from 34% heat (not 45%) and fly faster, frost freezes 4 s (not 5.5 s), collapse 5.4 m/s (not 4.8) |
 
 ## Do's and Don'ts
 
@@ -122,7 +135,10 @@ you can use).
 - Do pair every colour cue with words or a shape: the heat meter is labelled, vents get a marker and
   a notice, the grapple prompt names its control.
 - Do respect `kit.reducedMotion`: no camera shake, no hurt flash, no blinking robot, a steady collapse
-  front.
+  front, no flicker on frozen crawlers or melting crust, and light pulses at half strength.
+- Do answer every action in motion and light: jump throws dust, dash streaks cyan, grapple sparks at
+  the ring, frost rings out and crusts the lava, a crystal pulses its own colour, every hit knocks
+  back (never into lava) and pulses orange-red.
 - Don't add image, font, model or audio files; textures are painted with `kit.canvas2d` in
   `src/game/textures.ts` and sounds are synthesised in `src/game/audio.ts`.
 - Don't restyle the kit's screens; they are themed only through `gameDefinition.theme`.

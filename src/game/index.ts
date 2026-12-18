@@ -4,6 +4,13 @@
 // it carries twelve crystals the roof starts to come down behind it, and it
 // has to outrun the collapse back up to the mouth.
 //
+// Stage two adds depth: a frost charge bottled at a vent once the shell is
+// cool (spent to cool off, freeze crawlers, burst moths and crust over lava),
+// cinder moths that hunt a hot shell, a glowing shell above 60% heat that
+// recharges the dash faster and scores crystals higher, and crystals that hold
+// heat, so the shell heats faster the more the robot carries. The tube runs
+// through five stretches, each hotter and busier than the last.
+//
 // This file is the rules of the run. The tube's layout is in level.ts, what is
 // seen in world.ts, the robot in robot.ts, what fights back in foes.ts, sound
 // in audio.ts, the HUD overlay in overlay.ts.
@@ -15,10 +22,11 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import type { Game, GameDefinition, InputState, Kit, RunOptions } from '../platform/kit/types';
+import type { Action, Game, GameDefinition, InputState, Kit, RunOptions } from '../platform/kit/types';
 import { createSound } from './audio';
 import { Foes, type Cause, type FoeEvents } from './foes';
-import { ANCHORS, GAPS, HOME, LENGTH, baseY, centerX, groundAt, halfWidth, inGap, resolveWalls, roofHeight, type Anchor, type Ground } from './level';
+import { FROST_REACH, Frost } from './frost';
+import { ANCHORS, GAPS, HOME, LENGTH, ZONES, zoneAt, baseY, centerX, groundAt, halfWidth, inGap, resolveWalls, roofHeight, type Anchor, type Ground } from './level';
 import { clearOverlay, drawOverlay, type Marker } from './overlay';
 import { Particles } from './particles';
 import { buildRobot } from './robot';
@@ -28,20 +36,40 @@ type Phase = 'descend' | 'escape';
 
 const NEEDED = 12;
 const RADIUS = 0.45;
-const SPEED = 7.4;
+const SPEED = 6.6;
 const AIR_CONTROL = 4;
 const GRAVITY = 24;
-const JUMP = 8.6;
+const JUMP = 9.4;
 const DASH_SPEED = 17;
 const DASH_TIME = 0.22;
 const DASH_RECHARGE = 2.2;
 const GRAPPLE_RANGE = 15;
 const HEAT_SURFACE = 1 / 55;
 const HEAT_DEEP = 1 / 45;
-const CRACK_SECONDS = 24;
+const CRACK_SECONDS = 28;
 const VENT_COOL = 0.5;
 const VENT_SECONDS = 7;
 const START_S = 2;
+/** Frost charges the robot can hold, and how long a cool robot takes to bottle one at a vent. */
+const MAX_FROST = 3;
+const BOTTLE_SECONDS = 2;
+const FROST_COOL = 0.35;
+/** Above this heat the shell glows: a faster dash and richer crystals, but moths can see it. */
+const GLOW_AT = 0.6;
+const DASH_RECHARGE_HOT = 1;
+/** Each crystal carried makes the shell heat this much faster. */
+const CRYSTAL_WEIGHT = 0.02;
+/** A crystal taken while the shell glows fires into the glaze and mends this much of the shell. */
+const GLOW_MEND = 0.15;
+/** During the escape the broken roof lets cold air in: heat builds this much as fast. */
+const ESCAPE_DRAUGHT = 0.5;
+
+type Device = InputState['device'];
+const KEYS: Record<Device, Record<Action, string>> = {
+  keyboard: { primary: 'F or click', secondary: 'G', jump: 'Space', dash: 'Shift', use: 'E' },
+  touch: { primary: 'the Grapple button', secondary: '', jump: 'the Jump button', dash: 'the Dash button', use: 'the Frost button' },
+  gamepad: { primary: 'the right trigger', secondary: 'the left trigger', jump: 'A', dash: 'B', use: 'X' },
+};
 
 function setup(kit: Kit): Game {
   const scene = new THREE.Scene();
@@ -53,6 +81,16 @@ function setup(kit: Kit): Game {
   const particles = new Particles(kit.quality === 'low' ? 800 : 2000);
   scene.add(particles.points);
   const foes = new Foes(scene, particles, world.glow, kit.reducedMotion);
+  const frostFx = new Frost(scene, world.glow, kit.reducedMotion);
+  // One light that answers every action and hit with a pulse of its colour.
+  const flash = new THREE.PointLight(0xffffff, 0, 11, 1.8);
+  scene.add(flash);
+  let flashPower = 0;
+  const flashAt = (r: number, g: number, b: number, power: number) => {
+    flash.color.setRGB(r, g, b);
+    // Tuned against the bloom pass: a pulse lights the robot and the rock near it, never the whole view.
+    flashPower = Math.max(flashPower, power * 0.4 * (kit.reducedMotion ? 0.5 : 1));
+  };
   const sound = createSound(kit);
   const robot = buildRobot(kit);
   scene.add(robot.group);
@@ -85,7 +123,7 @@ function setup(kit: Kit): Game {
   let phase: Phase = 'descend';
   let pace = 1;
   let hurtScale = 1;
-  let collapseSpeed = 5.4;
+  let collapseSpeed = 4.8;
   let time = 0;
   let clock = 0;
   let score = 0;
@@ -119,12 +157,35 @@ function setup(kit: Kit): Game {
   let over = false;
   let started = false;
   let lavaNear = 0;
+  let frost = 1;
+  let frostFill = 0;
+  let frostStart = 1;
+  let freezeSeconds = 5.5;
+  let sense = 0.45;
+  let onCrust = false;
+  let glowing = false;
+  let zone = 0;
+  let mothsDown = 0;
+  let frostsUsed = 0;
+  let emptyNote = 0;
+  let device: Device = 'keyboard';
+  const hints = new Set<string>();
+  const key = (action: Action): string => KEYS[device][action];
+  /** A teaching line, said once a run. */
+  const hint = (id: string, text: string, seconds = 4.5) => {
+    if (hints.has(id)) return;
+    hints.add(id);
+    kit.hud.say(text, seconds);
+  };
 
   const fmtTime = (t: number): string => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
   const bestSlot = (): string => (pace > 1 ? 'bestMolten' : 'best');
 
-  const knockFrom = (fromX: number, fromZ: number, strength: number) => {
+  const knockFrom = (fromX: number, fromZ: number, push: number) => {
     const d = Math.hypot(player.x - fromX, player.z - fromZ) || 1;
+    // A hit never throws the robot into lava: near an edge it only lifts it.
+    groundAt(player.x + ((player.x - fromX) / d) * 2.6, player.z + ((player.z - fromZ) / d) * 2.6, player.y, ground);
+    const strength = ground.lava ? push * 0.15 : push;
     velocity.x = ((player.x - fromX) / d) * strength;
     velocity.z = ((player.z - fromZ) / d) * strength;
     velocity.y = Math.max(velocity.y, 4);
@@ -134,13 +195,15 @@ function setup(kit: Kit): Game {
   const events: FoeEvents = {
     hurt(amount: number, extraHeat: number, fromX: number, fromZ: number, cause: Cause) {
       if (over || invulnerable > 0) return false;
-      if (cause === 'crawler' && dashTimer > 0) return false;
+      if ((cause === 'crawler' || cause === 'moth') && dashTimer > 0) return false;
       health = Math.max(0, health - amount * hurtScale);
       heat = Math.min(1, heat + extraHeat);
       invulnerable = 1.1;
       hurtFlash = 1;
       knockFrom(fromX, fromZ, 7);
       sound.play('hurt');
+      flashAt(3, 0.6, 0.15, cause === 'moth' ? 40 : 60);
+      if (cause === 'moth') hint('moth-hit', 'A cinder moth burst on you and poured in heat. Cool the shell and they lose you.');
       if (!kit.reducedMotion) shake = Math.max(shake, 0.35);
       particles.burst(player.x, player.y + 1, player.z, 18, 4, 0.6, 0.2, 1.6, 1.8, 1.7, -8);
       return true;
@@ -152,16 +215,27 @@ function setup(kit: Kit): Game {
       score += Math.round(60 * pace);
       dashCharges = Math.min(1, dashCharges + 1);
       particles.burst(x, player.y + 0.6, z, 20, 3, 0.8, 0.2, 2.6, 1, 0.3, 2);
-      kit.hud.say('Crawler shattered. Dashing through them is the only way.', 3);
+      flashAt(3, 1.2, 0.3, 50);
+      if (!kit.reducedMotion) shake = Math.max(shake, 0.18);
+      hint('shattered', 'Crawler shattered. Dash through them, or freeze them with frost and walk into them.', 3.5);
+    },
+    mothDown(x, y, z) {
+      mothsDown += 1;
+      score += Math.round(30 * pace);
+      sound.play('shatter');
+      particles.burst(x, y, z, 14, 3, 0.6, 0.18, 3, 1.4, 0.4, -2);
+      flashAt(3, 1.3, 0.3, 30);
     },
   };
 
   const lavaBurn = () => {
     burns += 1;
-    health = Math.max(0, health - 0.2 * hurtScale);
+    health = Math.max(0, health - 0.16 * hurtScale);
     heat = Math.min(1, heat + 0.35);
     hurtFlash = 1;
+    onCrust = false;
     sound.play('sizzle');
+    flashAt(3, 0.9, 0.1, 90);
     if (!kit.reducedMotion) shake = Math.max(shake, 0.5);
     particles.burst(player.x, player.y + 0.3, player.z, 60, 6, 1, 0.35, 3, 1.2, 0.2, -4);
     player.copy(lastSafe);
@@ -196,6 +270,34 @@ function setup(kit: Kit): Game {
     grappleAnchor = a;
     dashTimer = 0;
     sound.play('grapple');
+    flashAt(0.6, 2, 2.6, 35);
+    particles.burst(a.x, a.y, a.z, 16, 3, 0.5, 0.15, 0.8, 2, 2.6, -4);
+  };
+
+  /** Let the bottled cold out: cool the shell, freeze what is near, crust the lava. */
+  const castFrost = () => {
+    frost -= 1;
+    frostsUsed += 1;
+    heat = Math.max(0, heat - FROST_COOL);
+    frostFx.burst(player.x, player.y, player.z);
+    const caught = foes.freeze(player.x, player.y + 0.6, player.z, FROST_REACH, freezeSeconds, events);
+    sound.play('frost');
+    flashAt(0.7, 1.8, 3, 110);
+    if (!kit.reducedMotion) shake = Math.max(shake, 0.2);
+    for (let i = 0; i < 70; i += 1) {
+      const a = (i / 70) * Math.PI * 2;
+      const sp = 7 + Math.random() * 3;
+      particles.emit({ x: player.x, y: player.y + 0.4, z: player.z, vx: Math.cos(a) * sp, vy: 0.6 + Math.random(), vz: Math.sin(a) * sp, life: 0.7, size: 0.22, r: 0.8, g: 1.8, b: 2.6, drag: 2.2 });
+    }
+    let lava = false;
+    for (let i = 0; i < 12 && !lava; i += 1) {
+      const a = (i / 12) * Math.PI * 2;
+      groundAt(player.x + Math.cos(a) * FROST_REACH * 0.7, player.z + Math.sin(a) * FROST_REACH * 0.7, player.y + 5, ground);
+      lava = ground.lava;
+    }
+    if (lava) hint('crust', 'The lava crusted over. Cross before it melts: it holds about six seconds.');
+    else if (caught > 0) hint('froze', 'Frozen solid. Walk into a frozen crawler to shatter it.');
+    else hint('frost-cool', 'Frost cools the shell at once. Save it for lava or a swarm.');
   };
 
   const take = (index: number) => {
@@ -203,13 +305,18 @@ function setup(kit: Kit): Game {
     c.taken = true;
     c.group.visible = false;
     found += 1;
-    const bonus = phase === 'escape' ? 160 : 100;
+    const bonus = (phase === 'escape' ? 160 : 100) * (glowing ? 1.5 : 1);
     score += Math.round(bonus * pace);
+    const mended = glowing && health < 1;
+    if (glowing) health = Math.min(1, health + GLOW_MEND);
     heat = Math.max(0, heat - 0.1);
     sound.play('crystal');
     const colour = new THREE.Color().setHSL(c.hue, 0.8, 0.6);
     particles.burst(c.x, c.y, c.z, 50, 5, 0.9, 0.25, colour.r * 2.5, colour.g * 2.5, colour.b * 2.5, 1);
-    if (phase === 'escape') { kit.hud.say('A spare crystal. Keep climbing!', 2); return; }
+    flashAt(colour.r * 2.5, colour.g * 2.5, colour.b * 2.5, 70);
+    if (mended) { sound.play('glow'); particles.burst(player.x, player.y + 1, player.z, 30, 2, 0.8, 0.2, 3, 1.6, 0.6, 2); }
+    if (phase === 'escape') { kit.hud.say(mended ? 'A spare crystal, fired into the shell. Keep climbing!' : 'A spare crystal. Keep climbing!', 2); return; }
+    if (mended) hint('mend', 'Fired glaze: a crystal taken while the shell glows mends it.', 3.5);
     carried += 1;
     if (carried >= NEEDED) {
       phase = 'escape';
@@ -217,9 +324,13 @@ function setup(kit: Kit): Game {
       foes.collapse(Math.min(LENGTH, escapeFrom + 32), collapseSpeed);
       sound.play('collapse');
       if (!kit.reducedMotion) shake = Math.max(shake, 0.8);
-      kit.hud.say('Twelve crystals. The roof is giving way: climb back up to the mouth, fast!', 6);
+      kit.hud.say('Twelve crystals. The roof is falling: run for the mouth! Cold air leaks through the cracks.', 6);
     } else if (carried === 1) {
       kit.hud.say(`Glaze crystal. ${NEEDED - 1} more. Each one cools the shell a little.`, 4);
+    } else if (carried === 3) {
+      kit.hud.say('Three. Crystals hold heat: the more you carry, the faster the shell heats.', 4.5);
+    } else if (carried === 10) {
+      kit.hud.say('Ten. Two more, then the long climb back.', 3.5);
     } else {
       kit.hud.say(`${carried} of ${NEEDED} crystals.`, 2.2);
     }
@@ -238,6 +349,7 @@ function setup(kit: Kit): Game {
         { label: 'Crystals', value: `${carried} of ${NEEDED}${found > carried ? ` (+${found - carried})` : ''}` },
         { label: 'Deepest', value: `${Math.round(deepest)} m` },
         { label: 'Crawlers shattered', value: String(shattered) },
+        { label: 'Moths burst', value: String(mothsDown) },
         { label: 'Lava burns', value: String(burns) },
       ],
     });
@@ -273,6 +385,10 @@ function setup(kit: Kit): Game {
     robot.group.updateMatrixWorld(true);
     world.lamp.position.set(player.x + Math.sin(facing) * 0.8, player.y + 2.2, player.z + Math.cos(facing) * 0.8);
     world.update(dt, clock, focus, heat);
+    flash.position.set(player.x, player.y + 1.6, player.z);
+    flash.intensity = flashPower;
+    flashPower *= Math.exp(-dt * 7);
+    frostFx.update(dt, clock);
     // Embers rising from the lava near by, and steam off a hot shell.
     if (Math.random() < dt * 14) {
       const a = Math.random() * Math.PI * 2;
@@ -336,13 +452,20 @@ function setup(kit: Kit): Game {
     start(options: RunOptions) {
       const molten = options.difficulty === 'molten';
       pace = molten ? 1.25 : 1;
+      frostStart = molten ? 0 : 1;
+      freezeSeconds = molten ? 4 : 5.5;
+      sense = molten ? 0.34 : 0.45;
       hurtScale = molten ? 1.3 : 1;
-      collapseSpeed = molten ? 6.1 : 5.4;
+      collapseSpeed = molten ? 5.4 : 4.8;
       phase = 'descend';
       resetPlayer();
       world.reset();
       foes.reset();
+      frostFx.reset();
       particles.clear();
+      frost = frostStart; frostFill = 0; onCrust = false; glowing = false; zone = 0; mothsDown = 0; frostsUsed = 0; emptyNote = 0;
+      hints.clear();
+      flashPower = 0;
       facing = Math.PI;
       camYaw = 0;
       camPitch = 0.32;
@@ -355,11 +478,13 @@ function setup(kit: Kit): Game {
       over = false;
       started = true;
       placeCamera(0, true);
-      kit.hud.say(molten ? 'Molten: the heat climbs faster and hits land harder.' : 'Head down the tube. Twelve glaze crystals, then back up.', 5);
+      kit.hud.say(molten ? 'Molten: the heat climbs faster, hits land harder and you start with no frost.' : 'Head down the tube. Twelve glaze crystals, then back up.', 5);
     },
     update(dt: number, input: InputState) {
       if (over) return;
       time += dt;
+      device = input.device;
+      emptyNote = Math.max(0, emptyNote - dt);
       invulnerable = Math.max(0, invulnerable - dt);
       hurtFlash = Math.max(0, hurtFlash - dt * 2.5);
 
@@ -382,13 +507,26 @@ function setup(kit: Kit): Game {
       for (const view of world.anchors) view.material.emissiveIntensity = view.anchor === target ? 1.6 + Math.sin(clock * 8) * 0.4 : 0.2;
       if (input.pressed('primary')) {
         if (target && !grappleAnchor) startGrapple(target);
-        else if (!grappleAnchor) sound.play('empty');
+        else if (!grappleAnchor) {
+          sound.play('empty');
+          particles.burst(player.x, player.y + 1.4, player.z, 6, 2, 0.3, 0.1, 0.6, 1.6, 2, 0);
+          if (emptyNote <= 0) { emptyNote = 4; kit.hud.say('No ring in reach. Rings hang over the wide lava breaks.', 2.5); }
+        }
+      }
+
+      // Frost.
+      if (input.pressed('use')) {
+        if (frost >= 1) castFrost();
+        else {
+          sound.play('empty');
+          if (emptyNote <= 0) { emptyNote = 4; kit.hud.say('No frost bottled. Stand in a vent until the shell is cool, then stay.', 3); }
+        }
       }
 
       // Dash.
       if (dashCharges < 1) {
         dashRefill += dt;
-        if (dashRefill >= DASH_RECHARGE) { dashRefill = 0; dashCharges = 1; }
+        if (dashRefill >= (glowing ? DASH_RECHARGE_HOT : DASH_RECHARGE)) { dashRefill = 0; dashCharges = 1; }
       }
       if (input.pressed('dash') && dashCharges > 0 && dashTimer <= 0 && !grappleAnchor) {
         dashCharges = 0;
@@ -396,6 +534,7 @@ function setup(kit: Kit): Game {
         if (want > 0.2) dashDir.set(wantX, 0, wantZ).normalize(); else dashDir.set(Math.sin(facing), 0, Math.cos(facing));
         velocity.y = Math.max(velocity.y, 1.5);
         sound.play('dash');
+        flashAt(0.6, 1.8, 2.2, 30);
       }
 
       const wasGrounded = grounded;
@@ -436,6 +575,7 @@ function setup(kit: Kit): Game {
           grounded = false;
           coyote = 0;
           sound.play('jump');
+          particles.burst(player.x, player.y + 0.1, player.z, 10, 2.2, 0.4, 0.18, 0.55, 0.45, 0.4, -2);
         }
         velocity.y -= GRAVITY * dt * (dashTimer > 0 ? 0.3 : 1);
         player.x += velocity.x * dt;
@@ -444,6 +584,13 @@ function setup(kit: Kit): Game {
       }
       resolveWalls(player, RADIUS);
       groundAt(player.x, player.z, player.y, ground);
+      onCrust = false;
+      if (ground.lava && frostFx.holds(player.x, player.z)) {
+        ground.lava = false;
+        ground.y = frostFx.height(-player.z);
+        onCrust = player.y - ground.y < 0.6;
+        if (onCrust && frostFx.melting(player.x, player.z)) { kit.hud.say('The crust is melting. Get off it!', 2); sound.play('thaw'); }
+      }
       if (!grappleAnchor) {
         if (ground.lava) {
           grounded = false;
@@ -458,7 +605,7 @@ function setup(kit: Kit): Game {
         }
       }
       airTime = grounded ? 0 : airTime + dt;
-      if (grounded && !ground.lava && !inGap(-player.z)) lastSafe.copy(player);
+      if (grounded && !ground.lava && !onCrust && !inGap(-player.z)) lastSafe.copy(player);
       const ps = -player.z;
       deepest = Math.max(deepest, ps);
 
@@ -472,7 +619,9 @@ function setup(kit: Kit): Game {
 
       // Heat: builds faster the deeper the robot is; a vent takes it away.
       const depth = THREE.MathUtils.clamp(ps / LENGTH, 0, 1);
-      heat += dt * (HEAT_SURFACE + depth * HEAT_DEEP) * pace;
+      // Once the roof breaks, cracks to the surface let a cold draught down the tube.
+      const draught = phase === 'escape' ? ESCAPE_DRAUGHT : 1;
+      heat += dt * (HEAT_SURFACE + depth * HEAT_DEEP) * pace * (1 + CRYSTAL_WEIGHT * carried) * draught;
       ventIndex = -1;
       for (let i = 0; i < world.vents.length; i += 1) {
         const v = world.vents[i];
@@ -481,14 +630,37 @@ function setup(kit: Kit): Game {
       let venting = false;
       if (ventIndex >= 0) {
         const v = world.vents[ventIndex];
-        if (v.charge > 0.02) {
-          venting = heat > 0;
+        if (v.charge > 0.02 && heat > 0.02) {
+          venting = true;
           heat = Math.max(0, heat - dt * VENT_COOL);
           v.charge = Math.max(0, v.charge - dt / VENT_SECONDS);
+          if (heat <= 0.02 && frost < MAX_FROST) hint('bottle', 'Cool. Stay in the vent to bottle its cold air as frost.', 3.5);
+        } else if (v.charge > 0.02 && frost < MAX_FROST) {
+          // A cool shell bottles the vent's air instead.
+          venting = true;
+          frostFill += dt / BOTTLE_SECONDS;
+          heat = Math.max(0, heat - dt * VENT_COOL);
+          v.charge = Math.max(0, v.charge - dt / VENT_SECONDS);
+          if (Math.random() < dt * 30) particles.emit({ x: v.x + (Math.random() - 0.5) * 3, y: v.y + 0.3, z: v.z + (Math.random() - 0.5) * 3, vx: (player.x - v.x) * 1.5, vy: 1.6, vz: (player.z - v.z) * 1.5, life: 0.6, size: 0.18, r: 0.8, g: 1.8, b: 2.6, drag: 1 });
+          if (frostFill >= 1) {
+            frostFill = 0;
+            frost += 1;
+            sound.play('bottle');
+            flashAt(0.7, 1.8, 3, 60);
+            if (!hints.has('frost')) hint('frost', `Frost bottled. ${key('use')} lets it out: it freezes lava, crawlers and moths around you.`, 5.5);
+            else kit.hud.say(`Frost ${frost} of ${MAX_FROST}.`, 1.6);
+          }
           if (v.charge <= 0.02 && warnedDry !== ventIndex) { warnedDry = ventIndex; kit.hud.say('This vent has run dry. It will breathe again in time.', 3.5); }
         }
       }
-      if (heat > 0.75 && !warnedHot) { warnedHot = true; kit.hud.say('The shell is overheating. Find a cold vent, the blue glow.', 4); }
+      if (heat > 0.75 && !warnedHot) { warnedHot = true; kit.hud.say(frost >= 1 ? `The shell is overheating. Find a blue vent, or let out frost with ${key('use')}.` : 'The shell is overheating. Find a cold vent, the blue glow.', 4); }
+      const nowGlowing = heat >= GLOW_AT;
+      if (nowGlowing && !glowing) {
+        sound.play('glow');
+        flashAt(3, 1.2, 0.3, 50);
+        hint('glow', 'Your shell glows: faster dash, and crystals mend it and score more. Moths can see you.', 5);
+      }
+      glowing = nowGlowing;
       if (heat < 0.5) warnedHot = false;
       if (heat >= 1) {
         heat = 1;
@@ -506,6 +678,19 @@ function setup(kit: Kit): Game {
 
       // Foes and the collapse.
       foes.update(dt, clock, player.x, player.y, player.z, dashTimer > 0, pace, events);
+      const hunting = foes.updateMoths(dt, clock, player.x, player.y, player.z, heat, sense, dashTimer > 0, pace, events);
+      if (hunting > 0) hint('hunt', `Cinder moths are hunting your hot shell. Dash through them (${key('dash')}) or cool down.`);
+
+      // The stretches of the tube, and what each first teaches.
+      if (phase === 'descend') {
+        const z = zoneAt(ps);
+        if (z > zone) { zone = z; kit.hud.say(ZONES[z].line, 4); sound.play('zone'); }
+        if (ps > 17) hint('vent', 'A blue vent: stand in it to cool the shell.', 3.5);
+        if (ps > 31) hint('jump', `A lava break. Jump it with ${key('jump')}.`, 3.5);
+        if (ps > 56) hint('crawler', `A slag crawler. Dash through it with ${key('dash')}.`, 3.5);
+        if (ps > 65) hint('grapple', `A wide break. Grapple the lit ring with ${key('primary')}.`, 4);
+        if (ps > 128) hint('moths', 'Cinder moths under the roof. They hunt any shell hotter than half.', 4);
+      }
       behind = foes.updateCollapse(dt, clock, player.x, player.y, player.z, camera, events);
       if (phase === 'escape' && behind < 30 && !kit.reducedMotion) shake = Math.max(shake, 0.06 * (1 - behind / 30));
 
@@ -536,9 +721,10 @@ function setup(kit: Kit): Game {
       if (phase === 'descend') hud.objective(`Find glaze crystals: ${carried} of ${NEEDED}`);
       else hud.objective('Outrun the collapse to the mouth');
       hud.meter('shell', 'Shell', health);
-      hud.meter('heat', 'Heat', heat);
+      hud.meter('heat', glowing ? 'Heat: glowing' : 'Heat', heat);
+      hud.meter('frost', `Frost ${frost}/${MAX_FROST}`, Math.min(1, (frost + frostFill) / MAX_FROST));
       hud.counter('crystals', 'Crystals', `${carried} / ${NEEDED}`);
-      hud.counter('depth', phase === 'escape' ? 'Roof behind' : 'Depth', phase === 'escape' ? `${Math.max(0, Math.round(behind))} m` : `${Math.round(Math.max(0, ps))} m`);
+      hud.counter('depth', phase === 'escape' ? 'Roof behind' : ZONES[zone].name, phase === 'escape' ? `${Math.max(0, Math.round(behind))} m` : `${Math.round(Math.max(0, ps))} m`);
       hud.counter('score', 'Score', String(Math.floor(score)));
 
       const markers: Marker[] = [];
@@ -608,8 +794,13 @@ function setup(kit: Kit): Game {
           grappleRange: GRAPPLE_RANGE,
           crystalCapacity: NEEDED,
           crystalsCarried: carried,
+          glowMend: GLOW_MEND,
           heat: Math.round(heat * 100),
           hitDamage: Math.round(16 * hurtScale),
+          frostCharges: frost,
+          frostCapacity: MAX_FROST,
+          frostReach: FROST_REACH,
+          heatRatePerCrystal: CRYSTAL_WEIGHT,
         },
       };
     },
@@ -623,9 +814,9 @@ function setup(kit: Kit): Game {
 export const gameDefinition: GameDefinition = {
   title: 'KILN DEEP',
   tagline: 'Twelve crystals down. One way back up.',
-  briefing: 'You are a ceramic robot in the lava tubes of a cooling volcano, and the heat cracks your shell. Gather twelve glaze crystals, cool off in the blue vents, grapple over the wide lava breaks, then outrun the collapsing roof back to daylight.',
+  briefing: 'You are a ceramic robot in the lava tubes of a cooling volcano, and the heat cracks your shell. Gather twelve glaze crystals, cool off and bottle frost at the blue vents, grapple over the wide lava breaks, then outrun the collapsing roof back to daylight.',
   theme: { accent: '#ff8a3d', ink: '#f6ece4', surface: '#160b07' },
-  actions: { primary: 'Grapple', jump: 'Jump', dash: 'Dash' },
+  actions: { primary: 'Grapple', jump: 'Jump', dash: 'Dash', use: 'Frost' },
   options: [
     { id: 'difficulty', label: 'Difficulty', choices: [{ id: 'cooling', label: 'Cooling' }, { id: 'molten', label: 'Molten' }] },
   ],

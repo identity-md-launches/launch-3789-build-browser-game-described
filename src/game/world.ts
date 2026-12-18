@@ -210,10 +210,10 @@ export function buildWorld(kit: Kit, scene: THREE.Scene): World {
 
   // Stalactites and fallen boulders.
   const fang = new THREE.ConeGeometry(0.35, 1, 6, 1).translate(0, -0.5, 0);
-  const fangCount = kit.quality === 'low' ? 160 : 320;
+  const fangCount = Math.round(LENGTH * (kit.quality === 'low' ? 0.6 : 1.2));
   const fangs = new THREE.InstancedMesh(fang, wallMaterial, fangCount);
   const boulder = new THREE.DodecahedronGeometry(1, 0);
-  const boulderCount = kit.quality === 'low' ? 90 : 180;
+  const boulderCount = Math.round(LENGTH * (kit.quality === 'low' ? 0.34 : 0.68));
   const boulders = new THREE.InstancedMesh(boulder, floorMaterial, boulderCount);
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
@@ -347,8 +347,8 @@ export function buildWorld(kit: Kit, scene: THREE.Scene): World {
   });
 
   // Chamber floors get a scatter of cooled glass that catches the light.
-  const glass = new THREE.InstancedMesh(new THREE.TetrahedronGeometry(0.12, 0), new THREE.MeshStandardMaterial({ color: 0x1a1a22, roughness: 0.1, metalness: 0.6 }), 160);
-  for (let i = 0; i < 160; i += 1) {
+  const glass = new THREE.InstancedMesh(new THREE.TetrahedronGeometry(0.12, 0), new THREE.MeshStandardMaterial({ color: 0x1a1a22, roughness: 0.1, metalness: 0.6 }), 280);
+  for (let i = 0; i < 280; i += 1) {
     const c = CHAMBERS[i % CHAMBERS.length];
     const s = c + (rng() - 0.5) * 24;
     const lat = (rng() - 0.5) * halfWidth(s) * 1.4;

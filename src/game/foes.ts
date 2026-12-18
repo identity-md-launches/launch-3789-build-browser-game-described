@@ -1,13 +1,14 @@
 // What works against the robot besides the heat: slag crawlers that wake and
-// charge, lava spouts that erupt from the side channels, and, once the robot
+// charge, cinder moths that hang under the roof and hunt a hot shell, lava
+// spouts that erupt from the side channels, and, once the robot
 // carries twelve crystals, the collapse: a front of falling roof that chases it
 // up the tube, throwing rocks ahead of itself.
 import * as THREE from 'three';
-import { CRAWLER_SPOTS, LENGTH, SPOUT_SPOTS, baseY, centerX, halfWidth, roofHeight, spotAt } from './level';
+import { CRAWLER_SPOTS, LENGTH, MOTH_NESTS, SPOUT_SPOTS, baseY, centerX, halfWidth, roofHeight, spotAt } from './level';
 import type { Particles } from './particles';
 import type { SoundName } from './audio';
 
-export type Cause = 'crawler' | 'spout' | 'rock' | 'lava';
+export type Cause = 'crawler' | 'moth' | 'spout' | 'rock' | 'lava';
 
 export interface FoeEvents {
   /** The robot was hit. Returns false if it could not be hurt just now. */
@@ -15,6 +16,8 @@ export interface FoeEvents {
   sound(name: SoundName): void;
   shake(amount: number): void;
   shattered(x: number, z: number): void;
+  /** A cinder moth burst against the dash or the frost. */
+  mothDown(x: number, y: number, z: number): void;
 }
 
 interface Crawler {
@@ -24,11 +27,26 @@ interface Crawler {
   alive: boolean;
   awake: number;
   cooldown: number;
+  /** Seconds left frozen by frost. A frozen crawler cannot move or bite, and shatters at a touch. */
+  frozen: number;
   group: THREE.Group;
   legs: THREE.Mesh[];
+  ice: THREE.Mesh;
 }
 
-interface Spout { x: number; y: number; z: number; clock: number; period: number; column: THREE.Mesh; cone: THREE.Mesh; warned: boolean; erupted: boolean }
+interface Moth {
+  nestX: number; nestY: number; nestZ: number; nestS: number;
+  x: number; y: number; z: number;
+  vx: number; vy: number; vz: number;
+  seed: number;
+  alive: boolean;
+  respawn: number;
+  hunting: boolean;
+  group: THREE.Group;
+  wings: THREE.Mesh[];
+}
+
+interface Spout { x: number; y: number; z: number; clock: number; startClock: number; period: number; column: THREE.Mesh; cone: THREE.Mesh; warned: boolean; erupted: boolean }
 
 interface Rock { active: boolean; x: number; y: number; z: number; floor: number; vy: number; warn: number; mesh: THREE.Mesh; ring: THREE.Mesh }
 
@@ -37,6 +55,7 @@ const SPOUT_REACH = 2.1;
 
 export class Foes {
   private crawlers: Crawler[] = [];
+  private moths: Moth[] = [];
   private spouts: Spout[] = [];
   private rocks: Rock[] = [];
   private particles: Particles;
@@ -61,6 +80,8 @@ export class Foes {
       pos.setXYZ(i, pos.getX(i) * k, pos.getY(i) * k * 0.7, pos.getZ(i) * k);
     }
     bodyGeometry.computeVertexNormals();
+    const iceGeometry = new THREE.IcosahedronGeometry(0.95, 0).scale(1, 0.8, 1);
+    const iceMaterial = new THREE.MeshStandardMaterial({ color: 0xbfeaff, emissive: new THREE.Color(0.3, 0.8, 1.4), emissiveIntensity: 0.8, roughness: 0.1, metalness: 0.1, transparent: true, opacity: 0.55, flatShading: true, depthWrite: false });
     const legGeometry = new THREE.ConeGeometry(0.08, 0.7, 5).rotateZ(Math.PI / 2).translate(0.35, 0, 0);
     for (const [s, lat] of CRAWLER_SPOTS) {
       const at = spotAt(s, lat);
@@ -81,8 +102,42 @@ export class Foes {
         group.add(leg);
         legs.push(leg);
       }
+      const ice = new THREE.Mesh(iceGeometry, iceMaterial);
+      ice.position.y = 0.5;
+      ice.visible = false;
+      group.add(ice);
       scene.add(group);
-      this.crawlers.push({ homeX: at.x, homeZ: at.z, x: at.x, y: at.y, z: at.z, heading: 0, alive: true, awake: 0, cooldown: 0, group, legs });
+      this.crawlers.push({ homeX: at.x, homeZ: at.z, x: at.x, y: at.y, z: at.z, heading: 0, alive: true, awake: 0, cooldown: 0, frozen: 0, group, legs, ice });
+    }
+
+    // Cinder moths: a glowing body between two thin wings of slag glass.
+    const mothGlow = new THREE.SpriteMaterial({ map: glow, color: new THREE.Color(1, 0.55, 0.15), transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false });
+    const mothBody = new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 1.2, 0.3) });
+    const wingMaterial = new THREE.MeshStandardMaterial({ color: 0x2a1a14, emissive: new THREE.Color(1, 0.3, 0.05), emissiveIntensity: 0.6, roughness: 0.6, side: THREE.DoubleSide, transparent: true, opacity: 0.9 });
+    const wingGeometry = new THREE.CircleGeometry(0.42, 5, 0, Math.PI * 0.9).rotateX(-Math.PI / 2).translate(0, 0, 0);
+    const bodyShape = new THREE.CapsuleGeometry(0.09, 0.32, 4, 8).rotateX(Math.PI / 2);
+    let seed = 0;
+    for (const [s, count] of MOTH_NESTS) {
+      const nest = spotAt(s, 0);
+      const ny = baseY(s) + roofHeight(s) * 0.72;
+      for (let k = 0; k < count; k += 1) {
+        const group = new THREE.Group();
+        group.add(new THREE.Mesh(bodyShape, mothBody));
+        const halo = new THREE.Sprite(mothGlow);
+        halo.scale.setScalar(1.3);
+        group.add(halo);
+        const wings: THREE.Mesh[] = [];
+        for (const side of [1, -1]) {
+          const pivot = new THREE.Mesh(wingGeometry, wingMaterial);
+          pivot.scale.x = side;
+          group.add(pivot);
+          wings.push(pivot);
+        }
+        group.visible = false;
+        scene.add(group);
+        seed += 1;
+        this.moths.push({ nestX: nest.x, nestY: ny, nestZ: nest.z, nestS: s, x: nest.x, y: ny, z: nest.z, vx: 0, vy: 0, vz: 0, seed: seed * 2.399, alive: true, respawn: 0, hunting: false, group, wings });
+      }
     }
 
     const columnMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 1, 0.2), transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false });
@@ -96,7 +151,7 @@ export class Foes {
       column.position.set(at.x, y + 0.6, at.z);
       column.visible = false;
       scene.add(cone, column);
-      this.spouts.push({ x: at.x, y, z: at.z, clock: i * 1.7, period: 5.5 + (i % 3) * 0.9, column, cone, warned: false, erupted: false });
+      this.spouts.push({ x: at.x, y, z: at.z, clock: i * 1.7, startClock: i * 1.7, period: 5.5 + (i % 3) * 0.9, column, cone, warned: false, erupted: false });
     });
 
     const rockGeometry = new THREE.DodecahedronGeometry(0.75, 0);
@@ -120,9 +175,14 @@ export class Foes {
 
   reset(): void {
     for (const c of this.crawlers) {
-      c.alive = true; c.x = c.homeX; c.z = c.homeZ; c.awake = 0; c.cooldown = 0; c.group.visible = true;
+      c.alive = true; c.x = c.homeX; c.z = c.homeZ; c.awake = 0; c.cooldown = 0; c.frozen = 0; c.ice.visible = false; c.group.visible = true;
+    }
+    for (const m of this.moths) {
+      m.alive = true; m.respawn = 0; m.hunting = false; m.x = m.nestX; m.y = m.nestY; m.z = m.nestZ; m.vx = 0; m.vy = 0; m.vz = 0; m.group.visible = false;
     }
     for (const r of this.rocks) { r.active = false; r.mesh.visible = false; r.ring.visible = false; }
+    for (const sp of this.spouts) { sp.clock = sp.startClock; sp.warned = false; sp.erupted = false; sp.column.visible = false; }
+    this.rockIn = 0;
     this.front = -1;
     this.curtain.visible = false;
   }
@@ -147,6 +207,20 @@ export class Foes {
       const d = Math.hypot(dx, dz);
       const leash = Math.hypot(c.x - c.homeX, c.z - c.homeZ);
       const near = d < 10 && Math.abs(py - c.y) < 2.5 && leash < 16;
+      if (c.frozen > 0) {
+        c.frozen -= dt;
+        c.ice.visible = c.frozen > 0;
+        c.ice.rotation.y += dt * 0.4;
+        if (c.frozen > 0 && c.frozen < 1 && !this.calm) c.ice.visible = Math.floor(c.frozen * 10) % 2 === 0;
+        if (d < CRAWLER_RADIUS + 0.6 && Math.abs(py - c.y) < 1.6) {
+          c.alive = false;
+          c.group.visible = false;
+          this.particles.burst(c.x, c.y + 0.5, c.z, 60, 6, 1, 0.25, 1.2, 2.2, 2.8, -3);
+          events.sound('shatter');
+          events.shattered(c.x, c.z);
+        }
+        continue;
+      }
       c.awake = near ? Math.min(1, c.awake + dt * 2) : Math.max(0, c.awake - dt * 0.5);
       c.cooldown = Math.max(0, c.cooldown - dt);
       let vx = 0;
@@ -227,12 +301,109 @@ export class Foes {
     }
   }
 
+  /**
+   * Cinder moths for one step. They circle their nest until the robot's shell
+   * is hotter than `sense`, then dive at it, faster the hotter it is. A touch
+   * bursts the moth and pours heat into the shell; a dash bursts it harmlessly.
+   */
+  updateMoths(dt: number, time: number, px: number, py: number, pz: number, heat: number, sense: number, dashing: boolean, pace: number, events: FoeEvents): number {
+    const ps = -pz;
+    let hunting = 0;
+    const cy = py + 0.9;
+    for (const m of this.moths) {
+      if (Math.abs(m.nestS - ps) > 60) { m.group.visible = false; continue; }
+      if (!m.alive) {
+        m.respawn -= dt;
+        if (m.respawn > 0) { m.group.visible = false; continue; }
+        m.alive = true; m.hunting = false; m.x = m.nestX; m.y = m.nestY; m.z = m.nestZ; m.vx = 0; m.vy = 0; m.vz = 0;
+      }
+      m.group.visible = true;
+      const dx = px - m.x;
+      const dy = cy - m.y;
+      const dz = pz - m.z;
+      const d = Math.hypot(dx, dy, dz);
+      const homeD = Math.hypot(m.x - m.nestX, m.z - m.nestZ);
+      if (m.hunting) m.hunting = heat > sense - 0.12 && d < 24 && homeD < 40;
+      else m.hunting = heat > sense && d < 16;
+      let tx: number;
+      let ty: number;
+      let tz: number;
+      let speed: number;
+      if (m.hunting) {
+        hunting += 1;
+        // Weave a little on the way in, so each one arrives from a different side.
+        tx = px + Math.sin(time * 2.1 + m.seed) * 1.2;
+        ty = cy + Math.sin(time * 3.3 + m.seed) * 0.4;
+        tz = pz + Math.cos(time * 1.7 + m.seed) * 1.2;
+        speed = (3 + heat * 4.2) * pace;
+      } else {
+        tx = m.nestX + Math.cos(time * 0.9 + m.seed) * 3.2;
+        ty = m.nestY + Math.sin(time * 1.4 + m.seed) * 0.7;
+        tz = m.nestZ + Math.sin(time * 0.9 + m.seed) * 3.2;
+        speed = 2.6;
+      }
+      const ex = tx - m.x;
+      const ey = ty - m.y;
+      const ez = tz - m.z;
+      const ed = Math.max(0.01, Math.hypot(ex, ey, ez));
+      const k = Math.min(1, dt * 2.6);
+      m.vx += ((ex / ed) * speed - m.vx) * k;
+      m.vy += ((ey / ed) * speed - m.vy) * k;
+      m.vz += ((ez / ed) * speed - m.vz) * k;
+      m.x += m.vx * dt; m.y += m.vy * dt; m.z += m.vz * dt;
+      m.group.position.set(m.x, m.y, m.z);
+      m.group.rotation.y = Math.atan2(m.vx, m.vz);
+      const flap = Math.sin(time * (m.hunting ? 34 : 20) + m.seed) * 0.8;
+      m.wings[0].rotation.z = flap;
+      m.wings[1].rotation.z = -flap;
+      if (Math.random() < dt * 8) this.particles.emit({ x: m.x, y: m.y, z: m.z, vx: 0, vy: -0.3, vz: 0, life: 0.7, size: 0.1, r: 2.6, g: 0.9, b: 0.2, lift: -1 });
+      if (d < 0.95) {
+        if (dashing) {
+          this.down(m, 22);
+          events.mothDown(m.x, m.y, m.z);
+        } else if (events.hurt(0.04, 0.16, m.x, m.z, 'moth')) {
+          this.down(m, 22);
+          events.sound('moth');
+        } else {
+          m.vx = -m.vx * 1.5; m.vy = Math.abs(m.vy) + 2; m.vz = -m.vz * 1.5;
+        }
+      }
+    }
+    return hunting;
+  }
+
+  private down(m: Moth, respawn: number): void {
+    m.alive = false;
+    m.respawn = respawn;
+    m.group.visible = false;
+    this.particles.burst(m.x, m.y, m.z, 24, 4, 0.7, 0.2, 3, 1.1, 0.25, -5);
+  }
+
+  /** Frost burst at a point: crawlers in reach freeze for `seconds`, moths in reach burst. Returns how many were caught. */
+  freeze(x: number, y: number, z: number, reach: number, seconds: number, events: FoeEvents): number {
+    let caught = 0;
+    for (const c of this.crawlers) {
+      if (!c.alive || Math.hypot(c.x - x, c.z - z) > reach || Math.abs(c.y - y) > 3) continue;
+      c.frozen = seconds;
+      c.ice.visible = true;
+      caught += 1;
+    }
+    for (const m of this.moths) {
+      if (!m.alive || !m.group.visible || Math.hypot(m.x - x, m.y - y, m.z - z) > reach + 1.5) continue;
+      this.down(m, 22);
+      this.particles.burst(m.x, m.y, m.z, 16, 3, 0.8, 0.2, 1, 2, 2.8, -2);
+      events.mothDown(m.x, m.y, m.z);
+      caught += 1;
+    }
+    return caught;
+  }
+
   /** The collapse front and its falling rocks. Returns how many metres the front is behind the robot. */
   updateCollapse(dt: number, time: number, px: number, py: number, pz: number, camera: THREE.Camera, events: FoeEvents): number {
     if (this.front < 0) return Infinity;
     const ps = -pz;
     this.front -= this.frontSpeed * dt;
-    this.frontSpeed += dt * 0.012;
+    this.frontSpeed += dt * 0.008;
     const s = Math.max(-10, this.front);
     this.curtain.position.set(centerX(s), baseY(s) + roofHeight(s) * 0.5, -s);
     this.curtain.lookAt(camera.position.x, this.curtain.position.y, camera.position.z);

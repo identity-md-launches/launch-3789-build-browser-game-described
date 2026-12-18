@@ -1,8 +1,10 @@
 # KILN DEEP
 
 A 3D browser game. You are a ceramic robot climbing down the lava tubes of a cooling volcano.
-Gather twelve glaze crystals while heat cracks your shell, shelter in cold vents, grapple over the
-wide lava breaks, then outrun the collapsing roof back up to daylight.
+Gather twelve glaze crystals while heat cracks your shell, shelter in cold vents and bottle their
+air as frost, grapple over the wide lava breaks, then outrun the collapsing roof back up to daylight.
+A full run goes 460 m down through five stretches (The Throat, Ember Galleries, Glass Halls, The
+Crucible, Kiln Heart) and back.
 
 Built on the Tokies game template: Vite, TypeScript and Three.js. Everything the game shows and
 plays is generated in code. There are no image, model, font or audio files, and nothing is
@@ -17,6 +19,7 @@ downloaded.
 | Grapple | F or left click | Grapple button | Right trigger |
 | Jump | Space | Jump button | A |
 | Dash | Shift | Dash button | B |
+| Frost | E | Frost button | X |
 
 - **Heat** rises the whole time, faster the deeper you are. A full heat meter cracks the shell.
   Stand in a blue **cold vent** to cool down; each vent holds a limited breath of cold air and
@@ -24,13 +27,29 @@ downloaded.
 - **Lava** breaks the floor. Jump the short breaks. At the wide ones a ring hangs from the roof:
   when it lights up, grapple to swing across. Falling in burns the shell and puts you back on solid
   ground.
-- **Slag crawlers** charge when you come near. Dash straight through one to shatter it.
+- **Frost.** Stand in a vent until the shell is cool, then stay: the vent's air is bottled as frost
+  (one charge every 2 s, up to 3, and it drains the vent). Press Frost to let one out. It cools the
+  shell by 35%, freezes crawlers within 6 m (walk into a frozen one to shatter it), bursts cinder
+  moths, and crusts any lava in reach for about 6.5 s so you can walk across it. You start with
+  one charge on Cooling and none on Molten.
+- **Slag crawlers** charge when you come near. Dash straight through one to shatter it, or freeze it.
+- **Cinder moths** circle their nests under the roof from 140 m down. They ignore a cool robot,
+  but once the shell is hotter than 45% (34% on Molten) they dive at it. A touch bursts the moth
+  and pours 16% heat into the shell. Dash through them, freeze them, or stay cool.
+- **Glowing shell.** At 60% heat and above the shell glows: the dash recharges in 1 s (not 2.2 s),
+  and a crystal taken while glowing scores half again and mends 15% of the shell. The moths can see
+  you, though.
+- **Crystals hold heat.** Each crystal carried makes the shell heat 2% faster. Each crystal taken
+  also cools the shell by 10%.
 - **Lava spouts** bubble before they erupt from the side channels.
+- Only eight of the twenty crystals lie above The Crucible (290 m), so the twelfth is always deep.
 - With **twelve crystals** the roof starts to fall. Run back up to the mouth before the collapse
-  catches you; watch for red rings where rocks will land.
+  catches you; watch for red rings where rocks will land. Cracks in the roof let cold air in, so
+  heat builds at half the rate during the escape.
 - You lose if the shell breaks or the roof catches you. Standing still loses in about 80 seconds.
-- Difficulty: **Cooling** (default) or **Molten** (heat builds faster, hits hurt more, the collapse
-  is quicker).
+- Difficulty: **Cooling** (default) or **Molten** (heat builds 25% faster, hits hurt 30% more, no
+  starting frost, moths hunt sooner and fly faster, frost freezes for 4 s instead of 5.5 s, and the
+  collapse moves at 5.4 m/s instead of 4.8 m/s).
 
 ## Install, preview, rebuild
 
@@ -55,7 +74,8 @@ Asset URLs are relative (`./assets/…`, Vite `base: './'`). The template's `.gi
   - `level.ts`: the tube's layout as numbers, plus collision
   - `world.ts`: the cave, lava shader, crystals, vents and grapple rings
   - `robot.ts`: the player model
-  - `foes.ts`: crawlers, spouts and the collapse
+  - `foes.ts`: crawlers, cinder moths, spouts and the collapse
+  - `frost.ts`: the frost burst ring and the lava crust it lays
   - `audio.ts`: synthesised sound
   - `textures.ts`: canvas-painted textures
   - `overlay.ts` and `hudroom.ts`: HUD canvas markers, laid out from `kit.hud.layout()`
@@ -70,11 +90,13 @@ Asset URLs are relative (`./assets/…`, Vite `base: './'`). The template's `.gi
 Full record: [VALIDATION.md](VALIDATION.md). Design record: [DESIGN.md](DESIGN.md).
 
 - `npx tsc --noEmit -p .`: no errors.
-- `npm run build`: succeeds; JS bundle 791.8 kB (216.8 kB gzip).
+- `npm run build`: succeeds; JS bundle 805.3 kB (221.6 kB gzip).
 - Game logic, in a Node harness that runs the real `src/game` code with a stubbed kit:
-  - Doing nothing loses at 78.5 s (Cooling) and 62.8 s (Molten).
-  - A scripted bot won 5 of 6 full runs, collecting 12 crystals and escaping.
+  - Doing nothing loses at 82.7 s (Cooling) and 66.2 s (Molten).
+  - A scripted bot won 5 of 6 Cooling runs (112–134 s) and 2 of 6 Molten runs (111–113 s).
+  - Frost crust test: with frost the robot walked across a lava break unharmed; without it, it burned.
   - Progress never went down, and health and progress stayed between 0 and 1.
-- **Not performed:** any in-browser check (screenshots, viewport widths, contrast) and the design
-  probe. Chromium cannot start on the build machine because a system library (`libglib-2.0`) is
-  missing.
+- In headless Chromium (Playwright, software WebGL), the export loads and Play starts a run at
+  320×640, 390×844, 844×390 and 1440×900. No horizontal overflow, no page errors, no failed requests.
+- The design probe (`taste.mjs`) ran but could not take its screenshot (timed out waiting for fonts
+  while the WebGL page renders). See VALIDATION.md.

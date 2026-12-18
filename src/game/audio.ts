@@ -6,7 +6,8 @@ import type { Kit } from '../platform/kit/types';
 
 export type SoundName =
   | 'crystal' | 'jump' | 'land' | 'dash' | 'grapple' | 'release' | 'hurt' | 'sizzle' | 'shatter'
-  | 'bite' | 'gurgle' | 'spout' | 'thud' | 'collapse' | 'vent' | 'win' | 'lose' | 'empty' | 'crack';
+  | 'bite' | 'gurgle' | 'spout' | 'thud' | 'collapse' | 'vent' | 'win' | 'lose' | 'empty' | 'crack'
+  | 'moth' | 'frost' | 'bottle' | 'zone' | 'glow' | 'thaw';
 
 export interface SoundState {
   /** 0 to 1: how hot the shell is. */
@@ -221,6 +222,16 @@ export function createSound(kit: Kit): Sound {
         case 'empty': tone(200, 150, 0.12, 'square', 0.03, 0, 0); break;
         case 'win': [0, 4, 7, 11, 14, 19].forEach((n, i) => tone(note(n + 12), note(n + 12), 1.6, 'sine', 0.1, i * 0.12, 0.9)); break;
         case 'lose': [7, 3, 0, -5].forEach((n, i) => tone(note(n), note(n) * 0.97, 1.2, 'triangle', 0.12, i * 0.22, 0.8)); burst('highpass', 5000, 1500, 0.6, 0.2); break;
+        case 'moth': tone(900, 2400, 0.12, 'sawtooth', 0.04, 0, 0.2); burst('bandpass', 2200, 700, 0.35, 0.16); tone(120, 60, 0.25, 'sine', 0.12); break;
+        case 'frost':
+          burst('highpass', 7000, 1800, 0.9, 0.22);
+          [12, 19, 24, 31].forEach((n, i) => tone(note(n + 12), note(n + 12) * 0.98, 0.7, 'sine', 0.07, i * 0.04, 0.9));
+          tone(220, 70, 0.5, 'triangle', 0.1);
+          break;
+        case 'bottle': [7, 12, 19].forEach((n, i) => tone(note(n + 12), note(n + 12), 0.35, 'sine', 0.06, i * 0.07, 0.7)); break;
+        case 'zone': [0, 7].forEach((n, i) => tone(note(n - 12), note(n - 12), 2.4, 'triangle', 0.06, i * 0.5, 1)); break;
+        case 'glow': tone(110, 220, 0.6, 'sawtooth', 0.05, 0, 0.5); tone(note(24), note(24) * 1.01, 0.5, 'sine', 0.05, 0.1, 0.6); break;
+        case 'thaw': burst('bandpass', 1800, 600, 0.4, 0.08); break;
         default: break;
       }
     },
