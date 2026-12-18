@@ -99,5 +99,8 @@ Full record: [VALIDATION.md](VALIDATION.md). Design record: [DESIGN.md](DESIGN.m
 - The frame rate on real hardware was not measured: software WebGL is far slower than a laptop GPU.
 - The game rules are unchanged since stage 2, whose Node harness had a bot win 5 of 6 Cooling runs.
   It was not rerun for this stage.
-- The design probe (`taste.mjs`) started but could not take its screenshot (timeout while the WebGL
-  page renders), so it has no result. See VALIDATION.md.
+- The design probe (`taste.mjs`) has no result. In stage 3 it timed out on its screenshot. In the
+  revision its Chromium closed at launch in this sandbox. See VALIDATION.md.
+- Revision (review findings): the grapple ring is kept inside the free HUD area, marker distances no
+  longer land on the robot, the bearing strip shows Deeper / Mouth, and the post-processing targets
+  match the drawing buffer. Checked by Node harnesses (no browser), recorded in VALIDATION.md.

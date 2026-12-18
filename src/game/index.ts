@@ -449,12 +449,25 @@ function setup(kit: Kit): Game {
   let composer: EffectComposer | null = null;
   const sized = new THREE.Vector2();
   let composedAt = '';
+  let composedRatio = 1;
   let grade: ShaderPass | null = null;
   let coldNow = 0;
   const render = (renderer: THREE.WebGLRenderer) => {
     if (kit.quality === 'low') { renderer.render(scene, camera); return; }
     renderer.getDrawingBufferSize(sized);
+    // The composer multiplies the sizes it is given by the pixel ratio it read when it was built, and the
+    // drawing buffer is already in device pixels: give it the size divided by that ratio, and build it again
+    // when the kit changes the ratio to hold the frame rate.
+    const ratio = renderer.getPixelRatio();
+    if (composer && ratio !== composedRatio) {
+      for (const pass of composer.passes) pass.dispose();
+      composer.dispose();
+      composer = null;
+      grade = null;
+      composedAt = '';
+    }
     if (!composer) {
+      composedRatio = ratio;
       const target = new THREE.WebGLRenderTarget(sized.x, sized.y, { type: THREE.HalfFloatType, samples: kit.quality === 'high' ? 4 : 0 });
       composer = new EffectComposer(renderer, target);
       composer.addPass(new RenderPass(scene, camera));
@@ -473,7 +486,7 @@ function setup(kit: Kit): Game {
       u.uHaze.value = kit.reducedMotion ? 0 : 1;
     }
     const key = `${sized.x}x${sized.y}`;
-    if (key !== composedAt) { composedAt = key; composer.setSize(sized.x, sized.y); }
+    if (key !== composedAt) { composedAt = key; composer.setSize(sized.x / composedRatio, sized.y / composedRatio); }
     composer.render();
   };
 
@@ -797,8 +810,8 @@ function setup(kit: Kit): Game {
         });
         if (best >= 0) { const v = world.vents[best]; markers.push({ x: v.x, y: v.y + 1.5, z: v.z, color: 'rgba(110, 190, 255, 0.95)', urgent: heat > 0.85 }); }
       }
-      const ring = target ? { x: target.x, y: target.y, z: target.z, progress: 1 } : null;
-      drawOverlay(hud.canvas, hud.layout(), { camera, markers, playerX: player.x, playerZ: player.z, health: Math.min(health, 1.05 - heat * 0.6), hurt: hurtFlash, channel: ring, reducedMotion: kit.reducedMotion, time: clock });
+      const ring = target ? { x: target.x, y: target.y, z: target.z } : null;
+      drawOverlay(hud.canvas, hud.layout(), { camera, markers, playerX: player.x, playerY: player.y, playerZ: player.z, health: Math.min(health, 1.05 - heat * 0.6), hurt: hurtFlash, anchor: ring, reducedMotion: kit.reducedMotion, time: clock });
       if (target && !grappleAnchor) {
         const word = input.device === 'touch' ? 'Tap Grapple' : input.device === 'gamepad' ? 'Right trigger' : 'F or click';
         hud.counter('grapple', 'Ring in reach', word);

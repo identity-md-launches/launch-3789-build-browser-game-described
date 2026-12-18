@@ -1,5 +1,34 @@
 # KILN DEEP stage 3 (finish): validation record
 
+## Revision (review findings)
+
+Four findings were reported against the accepted stage 3 build. Each one was reproduced from the
+source before it was fixed. Only `src/game/overlay.ts` and `src/game/index.ts` changed, plus the
+rebuilt `dist/` and these documents.
+
+| Finding | Reproduced | Fix |
+| --- | --- | --- |
+| [high] Grapple ring drawn on the kit's objective and pause button | Yes. `overlay.ts` stroked the ring at the anchor's raw projected point with no bounds. | The ring centre is clamped into `hudRoom(layout).clear` (the kit's `free` area less a margin), inset by the 20 px radius plus 6 px. When it is clamped, it is drawn at 60% opacity with a notch pointing towards the real anchor. |
+| [medium] Composer targets multiplied by the pixel ratio twice | Yes. EffectComposer multiplies `setSize` by the ratio it read at construction (`EffectComposer.js:322`). | `render` passes `drawingBuffer / composedRatio` and rebuilds the composer (disposing the passes) when `renderer.getPixelRatio()` changes. It does not call `setPixelRatio`. |
+| [low] overlay.ts described another game; the progress arc never filled; N/E/S/W in a one-way tube | Yes. | Header and comments rewritten for this game. `progress` removed: the state field is now `anchor`, a full ring that pulses (steady under reduced motion). The strip shows "Deeper" at bearing 0 (down the tube, −z) and "Mouth" at bearing π, with ticks between. |
+| [low] Distance labels drawn over the robot and over the marked crystal | Yes, by code reading. The labels were drawn under the diamond, with no test against the robot. | Labels go above the diamond (`sy − size − 10`). The robot's screen box comes from its projection: 0.7 × px-per-metre across, 1.15 × px-per-metre tall, centred 1 m up. An in-view label that would touch it is left off and its diamond drops to 35% opacity. On phones the box joins the `placed` list, so edge arrows and their words find a free row. On wide views an edge arrow's words are left off when they would touch it. |
+
+### Revision checks (actual runs)
+
+| Command | Result |
+| --- | --- |
+| `npx tsc --noEmit -p .` | Exit 0. |
+| `npm run build` | Succeeded: JS bundle 816.7 kB (225.7 kB gzip), relative `./assets/` URLs. |
+| Node harness: `drawOverlay` with a recording 2D context, 4,000 random camera poses for each of 1280×720, 390×844 (touch) and 844×390 (touch). Pitch −0.25 to 1.2, yaw free, the anchor near s = 77.5, the robot at 60–70 m, one marker ahead and one behind. Kit rects are set approximately from the shell layout. | The ring was drawn in 8,303 frames, and every circle, stroke included, lay inside `layout.free`, so never on the objective or pause button. 0 distance labels fell inside the robot's projected box. Before the label fix, the same harness found 550 labels on it, all edge-arrow words at the bottom of the upright-phone field. |
+| Node harness: `EffectComposer` with a stub renderer at ratio 1.317 (buffer 1685×948), 2 (buffer 780×1688) and 1 (1280×720), with the new `setSize` call | Composer targets equal to the drawing buffer in all three cases. |
+| Source rule scan (same `grep` as below) | No new hits. `setPixelRatio` does not appear. The only `constructor` hits are the class constructors in `foes.ts`, `frost.ts` and `particles.ts`, unchanged from the accepted build. |
+| `taste.mjs` (Playwright 1.x installed in `$TMPDIR`, Chromium headless shell 1260) | `render` failed: `browserType.launch: Target page, context or browser has been closed`. The browser closed at launch in this sandbox. **No probe result.** |
+
+Not performed in this revision: the game was not opened in a browser, so there are no screenshots
+and no rendered check of the ring or labels. The kit rects in the harness are approximations from
+the shell CSS, not measurements. The frame-rate gain from the composer fix was not measured (no
+GPU here).
+
 ## Scope
 
 Stage 3 of 3 makes the game look, sound and run like a finished game. It builds on the stage 1

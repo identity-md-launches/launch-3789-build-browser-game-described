@@ -80,7 +80,7 @@ crystal markers `rgba(120, 220, 230, 0.95)`, vent marker `rgba(110, 190, 255, 0.
 - Kit screens and HUD text: `500 15px/1.45 ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif`
   (`src/platform/shell.css`, `#toki-shell`). No web font is loaded; the system face is used.
   Sizes, weights, uppercase and tracking of kit labels belong to the kit CSS and are not set by the game.
-- HUD canvas text (compass letters, marker distances): `600 12px system-ui, -apple-system, Segoe UI, sans-serif`
+- HUD canvas text (bearing strip words "Deeper" and "Mouth", marker distances): `600 12px system-ui, -apple-system, Segoe UI, sans-serif`
   (`src/game/overlay.ts` `FONT`).
 - Game words: the title `KILN DEEP` is the game's name and is set in capitals by the creator. Every other
   string the game supplies is in sentence case: notices from `kit.hud.say`, the objective, end-screen
@@ -96,10 +96,20 @@ less). The game never positions anything by fixed pixel numbers of its own:
 
 - `src/game/hudroom.ts` turns the layout into boxes: `clear` (free area minus a margin of 12–20 px)
   and `slot` (the gap in the top row). `keepClear` clips drawing to them.
-- `src/game/overlay.ts` reads the layout every frame and places the compass strip and the
-  off-screen marker arrows inside those boxes, so nothing the game draws sits under the objective,
-  meters, counters, pause button or touch buttons.
-- Render targets come from `renderer.getDrawingBufferSize()`; the pixel ratio is the kit's.
+- `src/game/overlay.ts` reads the layout every frame and places the bearing strip, the
+  off-screen marker arrows and the grapple ring inside those boxes, so nothing the game draws sits
+  under the objective, meters, counters, pause button or touch buttons. The grapple ring (radius
+  20 px) is held inside `clear` less 26 px. When the anchor projects outside that area, the ring
+  waits at the nearest edge at 60% opacity, with a notch pointing towards the anchor.
+- A marker's distance is drawn above its diamond, so it does not cover the thing it marks. The
+  overlay projects the robot's box (2 m tall, 1.2 m across, centred 1 m up). A marker label that
+  would land on the robot is left off and its diamond drops to 35% opacity. On a phone the edge
+  arrows look for a free row clear of that box, and on a wide view an edge arrow's distance is left
+  off when it would land on the robot.
+- Render targets come from `renderer.getDrawingBufferSize()`; the pixel ratio is the kit's. The
+  post-processing composer is given that size divided by the ratio it was built with, because it
+  multiplies by that ratio itself. It is rebuilt when the kit changes the ratio, so its targets
+  always match the drawing buffer.
 
 In the world, the camera follows 6.4 m behind and above the robot (pitch −0.25 to 1.2 rad) and is
 clamped inside the tube's walls and roof (`index.ts` `placeCamera`), so the robot stays in view on
@@ -159,7 +169,8 @@ you can use).
 | Counters | `kit.hud.counter` | Crystals, depth labelled with the current stretch's name ("The Throat 84 m"; "Roof behind 22 m" during the escape), Score, and "Ring in reach" with the control to press (F or click / Right trigger / Tap Grapple), shown only while a ring is reachable |
 | Notices | `kit.hud.say` | One-line teaching and event messages: each stretch's name and line, one teaching hint per new thing (vent, jump, crawler, grapple, frost, moths, glowing, fired glaze, crust), event lines (overheating, dry vent, lava burn, crust melting, collapse) and the answer to an action that cannot be done now ("No ring in reach…", "No frost bottled…") |
 | Markers | `overlay.ts` `Marker` | Nearest three crystals; nearest charged vent when heat > 60% (pulses when > 85%); the mouth during the escape |
-| Grapple ring | `overlay.ts` `channel` | A ring around the reachable anchor; the anchor itself also glows |
+| Grapple ring | `overlay.ts` `anchor` | A pulsing amber ring around the reachable anchor, kept inside the free area (see Responsive behaviour); the anchor itself also glows |
+| Bearing strip | `overlay.ts` | Top strip showing "Deeper" (down the tube) and "Mouth" (the way back up), with ticks between and a pip for each marker |
 | Touch buttons | kit, named by `gameDefinition.actions` | Grapple (primary), Jump, Dash, Frost (use: E, controller X) |
 | Difficulty | kit title screen, `gameDefinition.options` | Cooling (default) and Molten. Molten: heat ×1.25, hits ×1.3, no starting frost, moths hunt from 34% heat (not 45%) and fly faster, frost freezes 4 s (not 5.5 s), collapse 5.4 m/s (not 4.8) |
 
