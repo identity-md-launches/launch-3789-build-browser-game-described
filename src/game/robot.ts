@@ -2,6 +2,7 @@
 // two stubby legs, a grapple arm and a rack on its back that fills with the
 // crystals it carries. Its shell cracks, and the cracks glow, as it takes heat.
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { Kit } from '../platform/kit/types';
 import { glazeSkin } from './textures';
 
@@ -96,8 +97,21 @@ export function buildRobot(kit: Kit): Robot {
   }
 
   // The crystal rack on the back: twelve slots that light as crystals are carried.
-  const rack = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.5, 0.16), bisque);
+  // A dark iron frame with bevelled edges and a bisque strap, so the lit slots stand out against it.
+  const rack = new THREE.Mesh(new RoundedBoxGeometry(0.56, 0.5, 0.16, 3, 0.05), dark);
   rack.position.set(0, 1.05, -0.42);
+  const strap = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.035, 6, 20, Math.PI).rotateZ(Math.PI), bisque);
+  strap.position.set(0, 1.32, -0.3);
+  strap.rotation.x = -0.25;
+  body.add(strap);
+  // Empty sockets: twelve dark-glass pits waiting to be filled.
+  const socketMaterial = new THREE.MeshStandardMaterial({ color: 0x0d1418, roughness: 0.2, metalness: 0.4, emissive: new THREE.Color(0.1, 0.3, 0.35), emissiveIntensity: 0.6 });
+  for (let i = 0; i < 12; i += 1) {
+    const socket = new THREE.Mesh(new THREE.CircleGeometry(0.045, 10), socketMaterial);
+    socket.position.set(-0.21 + (i % 4) * 0.14, 1.2 - Math.floor(i / 4) * 0.15, -0.505);
+    socket.rotation.y = Math.PI;
+    body.add(socket);
+  }
   body.add(rack);
   const slots: THREE.Mesh[] = [];
   const slotGeometry = new THREE.OctahedronGeometry(0.06, 0).scale(1, 1.8, 1);
@@ -112,7 +126,8 @@ export function buildRobot(kit: Kit): Robot {
   // A soft shadow under the feet.
   const shadow = new THREE.Mesh(
     new THREE.CircleGeometry(0.6, 24).rotateX(-Math.PI / 2),
-    new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.45, depthWrite: false }),
+    // With real shadows on, this is only a contact darkening under the feet.
+    new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: kit.quality === 'low' ? 0.45 : 0.22, depthWrite: false }),
   );
   shadow.position.y = 0.03;
   group.add(shadow);

@@ -7,7 +7,7 @@ import type { Kit } from '../platform/kit/types';
 export type SoundName =
   | 'crystal' | 'jump' | 'land' | 'dash' | 'grapple' | 'release' | 'hurt' | 'sizzle' | 'shatter'
   | 'bite' | 'gurgle' | 'spout' | 'thud' | 'collapse' | 'vent' | 'win' | 'lose' | 'empty' | 'crack'
-  | 'moth' | 'frost' | 'bottle' | 'zone' | 'glow' | 'thaw';
+  | 'moth' | 'frost' | 'bottle' | 'zone' | 'glow' | 'thaw' | 'step';
 
 export interface SoundState {
   /** 0 to 1: how hot the shell is. */
@@ -20,6 +20,12 @@ export interface SoundState {
   collapse: number;
   /** 0 to 1 of the way down the tube. */
   depth: number;
+  /** 0 to 1: how close the nearest crystal still to take is. */
+  crystal: number;
+  /** 1 is a whole shell. Below a third a heartbeat thuds under everything. */
+  health: number;
+  /** True while a run is being played (false behind the title and end screens). */
+  playing: boolean;
 }
 
 export interface Sound {
@@ -162,6 +168,90 @@ export function createSound(kit: Kit): Sound {
     n.stop(t + length + 0.05);
   };
 
+  // A crystal near by sings: two high sines beating against each other.
+  const shimmerGain = ctx.createGain();
+  shimmerGain.gain.value = 0;
+  shimmerGain.connect(dry);
+  shimmerGain.connect(send);
+  for (const f of [note(43), note(43) * 1.006, note(50)]) {
+    const o = ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.value = f;
+    const g = ctx.createGain();
+    g.gain.value = f > note(45) ? 0.35 : 0.5;
+    o.connect(g).connect(shimmerGain);
+    o.start();
+  }
+
+  // The music bed. Behind the menus and on the way down: slow bell notes taken
+  // from the pad's chord. On the way up: a driving pulse, a kick and a bass
+  // line, louder the closer the roof is.
+  const musicGain = ctx.createGain();
+  musicGain.gain.value = 0;
+  musicGain.connect(dry);
+  const bell = (freq: number, at: number, level: number) => {
+    for (const [mult, part] of [[1, 1], [2.76, 0.35], [5.4, 0.12]]) {
+      const o = ctx.createOscillator();
+      o.type = 'sine';
+      o.frequency.value = freq * mult;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, at);
+      g.gain.exponentialRampToValueAtTime(level * part, at + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, at + 2.6 / mult);
+      o.connect(g);
+      g.connect(dry);
+      g.connect(send);
+      o.start(at);
+      o.stop(at + 2.7 / mult);
+    }
+  };
+  const kick = (at: number, level: number) => {
+    const o = ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(130, at);
+    o.frequency.exponentialRampToValueAtTime(42, at + 0.16);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, at);
+    g.gain.exponentialRampToValueAtTime(level, at + 0.005);
+    g.gain.exponentialRampToValueAtTime(0.0001, at + 0.3);
+    o.connect(g).connect(musicGain);
+    o.start(at);
+    o.stop(at + 0.32);
+  };
+  const bass = (freq: number, at: number, length: number, level: number) => {
+    const o = ctx.createOscillator();
+    o.type = 'sawtooth';
+    o.frequency.value = freq;
+    const f = ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.setValueAtTime(900, at);
+    f.frequency.exponentialRampToValueAtTime(160, at + length);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, at);
+    g.gain.exponentialRampToValueAtTime(level, at + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, at + length);
+    o.connect(f).connect(g).connect(musicGain);
+    o.start(at);
+    o.stop(at + length + 0.02);
+  };
+  const hat = (at: number, level: number) => {
+    const n = ctx.createBufferSource();
+    n.buffer = noiseBuffer;
+    const f = ctx.createBiquadFilter();
+    f.type = 'highpass';
+    f.frequency.value = 7000;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(level, at);
+    g.gain.exponentialRampToValueAtTime(0.0001, at + 0.05);
+    n.connect(f).connect(g).connect(musicGain);
+    n.start(at, Math.random());
+    n.stop(at + 0.06);
+  };
+  const BEAT = 60 / 148 / 2;
+  let nextBeat = 0;
+  let beat = 0;
+  let bellIn = 2;
+  let heartIn = 0;
   let chord = 0;
   let chordIn = 6;
   let bubbleIn = 0.5;
@@ -184,6 +274,42 @@ export function createSound(kit: Kit): Sound {
         for (let i = 0; i < padVoices.length; i += 1) padVoices[i].frequency.setTargetAtTime(note(CHORDS[chord][i]), now, 1.2);
       }
       padGain.gain.setTargetAtTime(0.04 + state.collapse * 0.03, now, 0.5);
+      // The crystal song.
+      shimmerGain.gain.setTargetAtTime(state.playing ? state.crystal * state.crystal * 0.035 : 0, now, 0.15);
+      // The music.
+      const escaping = state.collapse > 0;
+      musicGain.gain.setTargetAtTime(escaping ? 0.5 + state.collapse * 0.5 : 0, now, escaping ? 0.3 : 1.2);
+      if (!escaping) {
+        bellIn -= dt;
+        if (bellIn <= 0) {
+          bellIn = 1.8 + Math.random() * 3.2;
+          const tones = CHORDS[chord];
+          const pick = tones[Math.floor(Math.random() * tones.length)] + 24 + (Math.random() < 0.3 ? 12 : 0);
+          bell(note(pick), now + 0.02, 0.035 * (state.playing ? 1 : 1.4));
+        }
+        nextBeat = 0;
+      } else {
+        if (nextBeat < now - 0.2) { nextBeat = now + 0.05; beat = 0; }
+        while (nextBeat < now + 0.12) {
+          const step = beat % 16;
+          const root = note(CHORDS[chord][0] - 24);
+          if (step % 4 === 0) kick(nextBeat, 0.32);
+          if (step % 2 === 1) hat(nextBeat, 0.05);
+          const pattern = [1, 0, 1, 1, 0, 1, 1, 0, 1, 0, 1, 1, 0, 1, 2, 1.5];
+          if (pattern[step] > 0) bass(root * pattern[step], nextBeat, BEAT * 0.9, 0.09);
+          nextBeat += BEAT;
+          beat += 1;
+        }
+      }
+      // A heartbeat when the shell is close to breaking.
+      if (state.playing && state.health < 0.34 && state.health > 0) {
+        heartIn -= dt;
+        if (heartIn <= 0) {
+          heartIn = 0.6 + state.health * 1.2;
+          tone(70, 45, 0.18, 'sine', 0.22, 0, 0);
+          tone(64, 40, 0.16, 'sine', 0.15, 0.17, 0);
+        }
+      }
       // Lava bubbles: little low plops when lava is close.
       bubbleIn -= dt;
       if (bubbleIn <= 0) {
@@ -231,6 +357,11 @@ export function createSound(kit: Kit): Sound {
         case 'bottle': [7, 12, 19].forEach((n, i) => tone(note(n + 12), note(n + 12), 0.35, 'sine', 0.06, i * 0.07, 0.7)); break;
         case 'zone': [0, 7].forEach((n, i) => tone(note(n - 12), note(n - 12), 2.4, 'triangle', 0.06, i * 0.5, 1)); break;
         case 'glow': tone(110, 220, 0.6, 'sawtooth', 0.05, 0, 0.5); tone(note(24), note(24) * 1.01, 0.5, 'sine', 0.05, 0.1, 0.6); break;
+        case 'step':
+          // Glazed feet on basalt: a small clink and a scuff.
+          tone(1900 + Math.random() * 500, 1500, 0.05, 'triangle', 0.018, 0, 0.1);
+          burst('lowpass', 1200, 300, 0.07, 0.05);
+          break;
         case 'thaw': burst('bandpass', 1800, 600, 0.4, 0.08); break;
         default: break;
       }

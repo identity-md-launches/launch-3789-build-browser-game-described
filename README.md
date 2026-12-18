@@ -76,7 +76,8 @@ Asset URLs are relative (`./assets/…`, Vite `base: './'`). The template's `.gi
   - `robot.ts`: the player model
   - `foes.ts`: crawlers, cinder moths, spouts and the collapse
   - `frost.ts`: the frost burst ring and the lava crust it lays
-  - `audio.ts`: synthesised sound
+  - `atmosphere.ts`: the shadow-casting key light, ash and ember motes, and the grade pass
+  - `audio.ts`: synthesised sound and music
   - `textures.ts`: canvas-painted textures
   - `overlay.ts` and `hudroom.ts`: HUD canvas markers, laid out from `kit.hud.layout()`
   - `particles.ts`: one pooled point system
@@ -90,13 +91,13 @@ Asset URLs are relative (`./assets/…`, Vite `base: './'`). The template's `.gi
 Full record: [VALIDATION.md](VALIDATION.md). Design record: [DESIGN.md](DESIGN.md).
 
 - `npx tsc --noEmit -p .`: no errors.
-- `npm run build`: succeeds; JS bundle 805.3 kB (221.6 kB gzip).
-- Game logic, in a Node harness that runs the real `src/game` code with a stubbed kit:
-  - Doing nothing loses at 82.7 s (Cooling) and 66.2 s (Molten).
-  - A scripted bot won 5 of 6 Cooling runs (112–134 s) and 2 of 6 Molten runs (111–113 s).
-  - Frost crust test: with frost the robot walked across a lava break unharmed; without it, it burned.
-  - Progress never went down, and health and progress stayed between 0 and 1.
+- `npm run build`: succeeds; JS bundle 815.6 kB (225.2 kB gzip).
 - In headless Chromium (Playwright, software WebGL), the export loads and Play starts a run at
-  320×640, 390×844, 844×390 and 1440×900. No horizontal overflow, no page errors, no failed requests.
-- The design probe (`taste.mjs`) ran but could not take its screenshot (timed out waiting for fonts
-  while the WebGL page renders). See VALIDATION.md.
+  1280×720 (keyboard: move, jump, dash, frost) and at 390×844 and 844×390 (touch: Jump, Dash, Frost).
+  No scrolling, no page errors, no failed requests. The HUD overlaps none of the kit's pieces at any
+  of the three sizes. The kit reported 127,144 triangles, 197 draw calls, shadows on, and audio playing.
+- The frame rate on real hardware was not measured: software WebGL is far slower than a laptop GPU.
+- The game rules are unchanged since stage 2, whose Node harness had a bot win 5 of 6 Cooling runs.
+  It was not rerun for this stage.
+- The design probe (`taste.mjs`) started but could not take its screenshot (timeout while the WebGL
+  page renders), so it has no result. See VALIDATION.md.

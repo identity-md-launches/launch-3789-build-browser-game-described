@@ -11,7 +11,7 @@ import {
 import { basaltTextures, glowTexture, makeRng } from './textures';
 
 export interface Crystal { x: number; y: number; z: number; taken: boolean; group: THREE.Group; glow: THREE.Sprite; hue: number }
-export interface Vent { x: number; y: number; z: number; charge: number; core: THREE.Mesh; mist: THREE.Mesh; light: THREE.PointLight }
+export interface Vent { x: number; y: number; z: number; charge: number; core: THREE.Mesh; mist: THREE.Mesh }
 export interface AnchorView { anchor: Anchor; ring: THREE.Mesh; material: THREE.MeshStandardMaterial }
 
 export interface World {
@@ -21,6 +21,8 @@ export interface World {
   /** The robot's own lamp. */
   lamp: THREE.PointLight;
   glow: THREE.Texture;
+  /** The tube's walls and floor: they take shadows but never throw them. */
+  receiveOnly: Set<THREE.Object3D>;
   /** Put everything back as it was at the start of a run. */
   reset(): void;
   update(dt: number, time: number, focus: THREE.Vector3, heat: number): void;
@@ -134,7 +136,8 @@ export function buildWorld(kit: Kit, scene: THREE.Scene): World {
   wallGeometry.setAttribute('uv', new THREE.Float32BufferAttribute(wallUv, 2));
   wallGeometry.setIndex(wallIndex);
   wallGeometry.computeVertexNormals();
-  scene.add(new THREE.Mesh(wallGeometry, wallMaterial));
+  const walls = new THREE.Mesh(wallGeometry, wallMaterial);
+  scene.add(walls);
 
   // The floor: drops away where there is lava.
   const fStep = 0.7;
@@ -171,7 +174,8 @@ export function buildWorld(kit: Kit, scene: THREE.Scene): World {
   floorGeometry.setAttribute('uv', new THREE.Float32BufferAttribute(floorUv, 2));
   floorGeometry.setIndex(floorIndex);
   floorGeometry.computeVertexNormals();
-  scene.add(new THREE.Mesh(floorGeometry, floorMaterial));
+  const floorMesh = new THREE.Mesh(floorGeometry, floorMaterial);
+  scene.add(floorMesh);
 
   // One sheet of lava under the whole floor, seen wherever the floor drops.
   const lavaPos: number[] = [];
@@ -325,11 +329,18 @@ export function buildWorld(kit: Kit, scene: THREE.Scene): World {
       new THREE.MeshBasicMaterial({ map: glow, color: 0x7fd4ff, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
     );
     mist.position.set(at.x, at.y + 2.5, at.z);
-    const light = new THREE.PointLight(0x6fc8ff, 14, 9, 1.6);
-    light.position.set(at.x, at.y + 1.4, at.z);
-    scene.add(rim, core, mist, light);
-    return { x: at.x, y: at.y, z: at.z, charge: 1, core, mist, light };
+    scene.add(rim, core, mist);
+    return { x: at.x, y: at.y, z: at.z, charge: 1, core, mist };
   });
+  // A few blue lights, moved to the vents nearest the robot: every lit surface pays for each light in
+  // the scene, so the tube keeps a fixed handful instead of one per vent.
+  const ventLights: THREE.PointLight[] = [];
+  for (let i = 0; i < (kit.quality === 'low' ? 2 : 3); i += 1) {
+    const light = new THREE.PointLight(0x6fc8ff, 0, 9, 1.6);
+    scene.add(light);
+    ventLights.push(light);
+  }
+  const ventOrder: Array<{ d: number; v: Vent }> = vents.map((vent) => ({ d: 0, v: vent }));
 
   // ---- grapple rings -------------------------------------------------------
   const ringGeometry = new THREE.TorusGeometry(0.55, 0.11, 10, 28);
@@ -367,6 +378,7 @@ export function buildWorld(kit: Kit, scene: THREE.Scene): World {
     anchors,
     lamp,
     glow,
+    receiveOnly: new Set<THREE.Object3D>([walls, floorMesh]),
     reset() {
       for (const c of crystals) { c.taken = false; c.group.visible = true; c.group.scale.setScalar(1); }
       for (const vent of vents) vent.charge = 1;
@@ -383,7 +395,6 @@ export function buildWorld(kit: Kit, scene: THREE.Scene): World {
       for (const vent of vents) {
         vent.charge = Math.min(1, vent.charge + dt / 45);
         const strength = 0.15 + vent.charge * 0.85;
-        vent.light.intensity = 14 * strength;
         const mist = vent.mist.material;
         if (mist instanceof THREE.MeshBasicMaterial) mist.opacity = 0.06 + 0.2 * vent.charge + Math.sin(time * 4 + vent.x) * 0.02;
         const core = vent.core.material;
@@ -397,6 +408,13 @@ export function buildWorld(kit: Kit, scene: THREE.Scene): World {
         const spot = byDistance[i].p;
         lavaLights[i].position.set(spot.x, spot.y + 0.8, spot.z);
         lavaLights[i].intensity = 70 + Math.sin(time * 5 + i * 2) * 10;
+      }
+      for (const item of ventOrder) item.d = Math.abs(item.v.z - focus.z) + Math.abs(item.v.x - focus.x);
+      ventOrder.sort((a, b) => a.d - b.d);
+      for (let i = 0; i < ventLights.length; i += 1) {
+        const vent = ventOrder[i].v;
+        ventLights[i].position.set(vent.x, vent.y + 1.4, vent.z);
+        ventLights[i].intensity = 14 * (0.15 + vent.charge * 0.85) * (0.92 + Math.sin(time * 3 + vent.x) * 0.08);
       }
       heart.scale.setScalar(1 + Math.sin(time * 1.6) * 0.05);
     },

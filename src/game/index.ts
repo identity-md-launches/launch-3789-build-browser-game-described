@@ -11,6 +11,12 @@
 // heat, so the shell heats faster the more the robot carries. The tube runs
 // through five stretches, each hotter and busier than the last.
 //
+// Stage three is the finish: a key light that throws real shadows, ash and
+// embers in the air, molten drips from the roof, a grade pass with heat haze,
+// footsteps, a crystal song, a heartbeat on a failing shell and a music bed
+// that turns into a driving pulse once the roof starts to fall
+// (atmosphere.ts, audio.ts).
+//
 // This file is the rules of the run. The tube's layout is in level.ts, what is
 // seen in world.ts, the robot in robot.ts, what fights back in foes.ts, sound
 // in audio.ts, the HUD overlay in overlay.ts.
@@ -22,7 +28,9 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import type { Action, Game, GameDefinition, InputState, Kit, RunOptions } from '../platform/kit/types';
+import { GRADE_SHADER, buildDust, buildKeyLight, castShadows } from './atmosphere';
 import { createSound } from './audio';
 import { Foes, type Cause, type FoeEvents } from './foes';
 import { FROST_REACH, Frost } from './frost';
@@ -78,6 +86,8 @@ function setup(kit: Kit): Game {
   kit.hud.crosshair(false);
 
   const world = buildWorld(kit, scene);
+  const keyLight = buildKeyLight(kit, scene);
+  const dust = buildDust(kit, scene);
   const particles = new Particles(kit.quality === 'low' ? 800 : 2000);
   scene.add(particles.points);
   const foes = new Foes(scene, particles, world.glow, kit.reducedMotion);
@@ -169,6 +179,9 @@ function setup(kit: Kit): Game {
   let frostsUsed = 0;
   let emptyNote = 0;
   let device: Device = 'keyboard';
+  let cooling = false;
+  let stepDistance = 0;
+  let crystalNear = 0;
   const hints = new Set<string>();
   const key = (action: Action): string => KEYS[device][action];
   /** A teaching line, said once a run. */
@@ -389,6 +402,17 @@ function setup(kit: Kit): Game {
     flash.intensity = flashPower;
     flashPower *= Math.exp(-dt * 7);
     frostFx.update(dt, clock);
+    keyLight.follow(focus);
+    // The key light breathes with the kiln, and swells as the shell heats.
+    keyLight.light.intensity = 1.15 + heat * 0.35 + Math.sin(clock * 0.8) * (kit.reducedMotion ? 0 : 0.08);
+    // Molten glass drips from the roof near the robot.
+    if (Math.random() < dt * (kit.quality === 'low' ? 1.5 : 3.5)) {
+      const ds = -player.z + (Math.random() - 0.3) * 20;
+      if (ds > 4 && ds < LENGTH) {
+        const lat = (Math.random() - 0.5) * halfWidth(ds) * 1.2;
+        particles.emit({ x: centerX(ds) + lat, y: baseY(ds) + roofHeight(ds) * 0.86, z: -ds, vx: 0, vy: -0.5, vz: 0, life: 1.6, size: 0.12, r: 3, g: 1.2, b: 0.3, lift: -9, drag: 0.1 });
+      }
+    }
     // Embers rising from the lava near by, and steam off a hot shell.
     if (Math.random() < dt * 14) {
       const a = Math.random() * Math.PI * 2;
@@ -408,6 +432,7 @@ function setup(kit: Kit): Game {
     }
     kit.renderer.getDrawingBufferSize(viewSize);
     particles.update(dt, viewSize.y, camera.fov);
+    dust.update(clock, camera.position, viewSize.y, camera.fov, phase === 'escape' && !over ? Math.max(0.35, 1 - behind / 50) : 0);
   };
 
   const nearestLava = (): number => {
@@ -424,6 +449,8 @@ function setup(kit: Kit): Game {
   let composer: EffectComposer | null = null;
   const sized = new THREE.Vector2();
   let composedAt = '';
+  let grade: ShaderPass | null = null;
+  let coldNow = 0;
   const render = (renderer: THREE.WebGLRenderer) => {
     if (kit.quality === 'low') { renderer.render(scene, camera); return; }
     renderer.getDrawingBufferSize(sized);
@@ -433,6 +460,17 @@ function setup(kit: Kit): Game {
       composer.addPass(new RenderPass(scene, camera));
       composer.addPass(new UnrealBloomPass(new THREE.Vector2(sized.x / 2, sized.y / 2), 0.65, 0.6, 0.95));
       composer.addPass(new OutputPass());
+      grade = new ShaderPass(GRADE_SHADER);
+      composer.addPass(grade);
+    }
+    if (grade) {
+      const u = grade.uniforms;
+      u.uTime.value = kit.reducedMotion ? 0 : clock;
+      u.uHeat.value = over ? 0 : heat;
+      u.uHurt.value = kit.reducedMotion ? 0 : hurtFlash;
+      coldNow += ((cooling ? 1 : 0) - coldNow) * 0.08;
+      u.uCold.value = coldNow;
+      u.uHaze.value = kit.reducedMotion ? 0 : 1;
     }
     const key = `${sized.x}x${sized.y}`;
     if (key !== composedAt) { composedAt = key; composer.setSize(sized.x, sized.y); }
@@ -463,6 +501,7 @@ function setup(kit: Kit): Game {
       foes.reset();
       frostFx.reset();
       particles.clear();
+      cooling = false; stepDistance = 0; crystalNear = 0;
       frost = frostStart; frostFill = 0; onCrust = false; glowing = false; zone = 0; mothsDown = 0; frostsUsed = 0; emptyNote = 0;
       hints.clear();
       flashPower = 0;
@@ -610,6 +649,17 @@ function setup(kit: Kit): Game {
       deepest = Math.max(deepest, ps);
 
       const speed = Math.hypot(velocity.x, velocity.z);
+      // Footsteps: a clink every stride, a puff of grit every other one.
+      if (grounded && !grappleAnchor && speed > 1) {
+        stepDistance += speed * dt;
+        if (stepDistance > 1.3) {
+          stepDistance = 0;
+          sound.play('step');
+          if (kit.quality !== 'low') particles.burst(player.x, player.y + 0.05, player.z, 3, 0.8, 0.4, 0.14, 0.42, 0.34, 0.3, -1);
+        }
+      } else if (!grounded) {
+        stepDistance = 1;
+      }
       if (speed > 0.5) {
         let turn = Math.atan2(velocity.x, velocity.z) - facing;
         while (turn > Math.PI) turn -= Math.PI * 2;
@@ -670,11 +720,15 @@ function setup(kit: Kit): Game {
       }
 
       // Crystals.
+      crystalNear = 0;
       for (let i = 0; i < world.crystals.length; i += 1) {
         const c = world.crystals[i];
         if (c.taken) continue;
-        if (Math.hypot(c.x - player.x, c.y - (player.y + 0.9), c.z - player.z) < 1.6) take(i);
+        const d = Math.hypot(c.x - player.x, c.y - (player.y + 0.9), c.z - player.z);
+        if (d < 1.6) take(i);
+        else crystalNear = Math.max(crystalNear, 1 - d / 14);
       }
+      cooling = venting;
 
       // Foes and the collapse.
       foes.update(dt, clock, player.x, player.y, player.z, dashTimer > 0, pace, events);
@@ -714,7 +768,7 @@ function setup(kit: Kit): Game {
       }
 
       lavaNear = nearestLava();
-      sound.update(dt, { heat, lava: lavaNear, venting, collapse: phase === 'escape' ? THREE.MathUtils.clamp(1 - behind / 60, 0.25, 1) : 0, depth });
+      sound.update(dt, { heat, lava: lavaNear, venting, collapse: phase === 'escape' ? THREE.MathUtils.clamp(1 - behind / 60, 0.25, 1) : 0, depth, crystal: crystalNear, health, playing: true });
 
       // The HUD.
       const hud = kit.hud;
@@ -779,7 +833,8 @@ function setup(kit: Kit): Game {
       cable.visible = false;
       placeCamera(dt, false);
       animate(dt, 0);
-      sound.update(dt, { heat: 0, lava: nearestLava(), venting: false, collapse: 0, depth: 0 });
+      cooling = false;
+      sound.update(dt, { heat: 0, lava: nearestLava(), venting: false, collapse: 0, depth: 0, crystal: 0, health: 1, playing: false });
       clearOverlay(kit.hud.canvas);
     },
     snapshot() {
@@ -805,6 +860,8 @@ function setup(kit: Kit): Game {
       };
     },
   };
+  // Everything is in the scene now: say who throws shadows.
+  castShadows(scene, world.receiveOnly);
   resetPlayer();
   camYaw = 0.6;
   placeCamera(0, true);
@@ -813,8 +870,8 @@ function setup(kit: Kit): Game {
 
 export const gameDefinition: GameDefinition = {
   title: 'KILN DEEP',
-  tagline: 'Twelve crystals down. One way back up.',
-  briefing: 'You are a ceramic robot in the lava tubes of a cooling volcano, and the heat cracks your shell. Gather twelve glaze crystals, cool off and bottle frost at the blue vents, grapple over the wide lava breaks, then outrun the collapsing roof back to daylight.',
+  tagline: 'Twelve crystals down. One way up.',
+  briefing: 'You are a ceramic robot deep in a cooling volcano, and the heat is cracking your shell. Gather twelve glaze crystals, cool off at the blue vents and grapple over the lava. Then outrun the collapsing roof back to daylight.',
   theme: { accent: '#ff8a3d', ink: '#f6ece4', surface: '#160b07' },
   actions: { primary: 'Grapple', jump: 'Jump', dash: 'Dash', use: 'Frost' },
   options: [

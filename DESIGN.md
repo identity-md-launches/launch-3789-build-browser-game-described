@@ -4,7 +4,9 @@ KILN DEEP is a real-time 3D browser game. A glazed ceramic robot climbs down the
 cooling volcano, gathers twelve glaze crystals while heat cracks its shell, then outruns a
 collapsing roof back to daylight. Stage 2 adds frost (bottled at vents, spent to cool off, freeze
 foes and crust over lava), cinder moths that hunt a hot shell, a glowing-shell risk and reward,
-crystal weight, and five named stretches of tube.
+crystal weight, and five named stretches of tube. Stage 3 (finish) adds a shadow-casting key light,
+ash and ember motes, molten drips, a grade pass with heat haze, and a full sound bed with escape
+music. This document describes the final source.
 
 A run has a shape. **The Throat** (0–100 m) teaches by play: one notice per new thing, said as the
 robot reaches it (vent, jump, crawler, grapple), naming the control for the device in use. **Ember
@@ -29,8 +31,14 @@ the basalt, the cyan eye of the robot, blue cold vents and iridescent crystals. 
 appears at the mouth of the tube, as a cool white disc and a light shaft. That contrast (hot orange
 deep down, cool blue for safety and home) is the game's one colour rule: **orange is danger and
 heat, blue is cold, safety and the way out.** A soft bloom pass (`UnrealBloomPass`, strength 0.65,
-in `src/game/index.ts` `render`) makes everything above 1.0 in linear colour glow. On the `low`
-quality setting the bloom is skipped and the scene is drawn directly.
+in `src/game/index.ts` `render`) makes everything above 1.0 in linear colour glow. After the bloom
+and the output pass, a grade pass (`GRADE_SHADER` in `src/game/atmosphere.ts`) adds heat haze low in
+the view once the shell passes 35% heat, multiplies the colour towards `(1.07, 0.97, 0.88)` with heat
+and towards `(0.9, 1.0, 1.12)` in a vent, splits the colour channels by up to 0.9% on a hit, and adds
+±1.5% grain. On the `low` quality setting the bloom and grade are skipped and the scene is drawn directly.
+
+Title copy (`gameDefinition` in `src/game/index.ts`): title **KILN DEEP**, tagline "Twelve crystals
+down. One way up.", and a three-sentence briefing giving the situation, the goal and the way out.
 
 ## Colors
 
@@ -99,11 +107,40 @@ every aspect ratio.
 
 ## Elevation & Depth
 
-The kit's panels are flat surfaces with a 1 px ink outline at 35% (kit CSS). In the game, depth
-comes from light, not from shadows: there are no shadow maps. A dark blob under the robot grounds it,
-lava point lights (3 on low, 5 otherwise) are moved each frame to the lava nearest the robot, the
-robot carries its own warm lamp, and exponential fog fades the tube into dark red. The HUD canvas
-adds a constant dark vignette and red edges when the shell is failing or was just hit.
+The kit's panels are flat surfaces with a 1 px ink outline at 35% (kit CSS). In the world, depth
+comes from light and shadow:
+
+| Token | Value | Source |
+| --- | --- | --- |
+| Key light | `DirectionalLight` `#ffa868`, 1.15 + 0.35 × heat, breathing ±0.08. Offset (2.2, 10, −6) from the robot, so shadows fall up the tube towards the camera | `atmosphere.ts` `buildKeyLight` |
+| Shadow map | One, 2048² (high) or 1024² (medium), off on low (kit). Box ±13 m, texel-snapped, bias −0.0006, normal bias 0.04 | same |
+| Casters | Every opaque `MeshStandardMaterial` mesh: robot, crawlers, boulders, stalactites, ledges, vent rims, chains and rings, spout cones, falling rock. Walls and floor only receive | `atmosphere.ts` `castShadows` |
+| Fill | Hemisphere `#6a4a3a` / `#2a0a04` 0.9; robot lamp `#fff0dc` 22; 5 lava lights `#ff6a1c` 70 (3 on low); 3 vent lights `#6fc8ff` up to 14 (2 on low), moved to the nearest lava and vents each frame | `world.ts` |
+| Fog | `FogExp2` `#1c0c07`, density 0.03 | `world.ts` |
+| Air | 350 / 800 / 1400 motes (low / medium / high) in a 26 × 14 × 26 m box around the camera, additive. Ash `rgb(0.55, 0.42, 0.36)`, embers `rgb(2.6, 0.9, 0.25)` flickering. They fall during the escape | `atmosphere.ts` `buildDust` |
+| Contact | A blob under the robot, opacity 0.22 with shadows on, 0.45 on low | `robot.ts` |
+
+The HUD canvas adds a constant dark vignette, and red edges when the shell is failing or was just hit.
+
+## Motion
+
+Everything alive moves: the robot strides, bobs, blinks and leans into a dash; crawlers walk on six
+legs; moths flap; crystals spin and bob; the lava flows (shader); vents breathe mist; rings sway;
+the Kiln Heart pulses; embers rise and molten drips fall from the roof (3.5 a second near the
+robot, 1.5 on low). The key light breathes. With `kit.reducedMotion` on there is no camera shake,
+no hurt flash or colour split, no heat haze, no moving grain, the motes drift at 15% speed, and
+light pulses are halved.
+
+## Sound
+
+All of it is synthesised in `src/game/audio.ts` and connected to `kit.audio.out`.
+
+| Layer | What |
+| --- | --- |
+| Bed | Low rumble (filtered noise, louder deeper and in the collapse), a four-chord pad (A minor family, 7 s per chord), and bell notes from the current chord every 1.8–5 s, all into a 3.2 s generated reverb |
+| Escape music | 148 bpm: kick on beats, off-beat hats, a 16-step saw bass on the chord root, gain 0.5–1 with how close the roof is |
+| Near things | Lava hiss and bubbles by distance, vent hiss while venting, a heat drone that rises with heat, a crystal song when one is within 14 m, a heartbeat under a third of shell |
+| Events | step, jump, land, dash, grapple, release, hurt, crack, sizzle, shatter, bite, gurgle, spout, thud, collapse, empty, moth, frost, bottle, zone, glow, thaw, crystal, win, lose |
 
 ## Shapes
 
@@ -135,7 +172,10 @@ you can use).
 - Do pair every colour cue with words or a shape: the heat meter is labelled, vents get a marker and
   a notice, the grapple prompt names its control.
 - Do respect `kit.reducedMotion`: no camera shake, no hurt flash, no blinking robot, a steady collapse
-  front, no flicker on frozen crawlers or melting crust, and light pulses at half strength.
+  front, no flicker on frozen crawlers or melting crust, light pulses at half strength, no heat haze,
+  no colour split, still grain and nearly still motes.
+- Do keep the light count fixed. Add to the pools in `world.ts` and don't give each new object its own
+  point light, because every lit material pays for every light.
 - Do answer every action in motion and light: jump throws dust, dash streaks cyan, grapple sparks at
   the ring, frost rings out and crusts the lava, a crystal pulses its own colour, every hit knocks
   back (never into lava) and pulses orange-red.

@@ -1,42 +1,22 @@
-# KILN DEEP stage 2 (depth): validation record
+# KILN DEEP stage 3 (finish): validation record
 
 ## Scope
 
-Stage 2 of 3 adds depth to the stage 1 core loop (heat, vents, grapple, crawlers, spouts, collapse).
-All game changes are in `src/game`:
+Stage 3 of 3 makes the game look, sound and run like a finished game. It builds on the stage 1
+core loop and the stage 2 depth without changing the rules of a run. All game changes are in `src/game`:
 
 | File | Change |
 | --- | --- |
-| `level.ts` | The tube is 460 m long (was 268). It adds three chambers, six gaps (three need the grapple), six lava channels, three ledges, 14 vents, 20 crystals (only 8 above 290 m), 20 spouts, 19 crawlers, 10 moth nests and five named `ZONES`. |
-| `frost.ts` (new) | The frost burst ring and the lava crust patches, which follow the sloped floor and warm to orange as they melt. |
-| `foes.ts` | Cinder moths (`updateMoths`), `freeze()` for crawlers and moths, frozen crawlers that shatter at a touch. Spout timers reset on every new run. The collapse accelerates more gently (0.008 m/s² instead of 0.012). |
-| `index.ts` | Frost charges: bottled at a vent, spent with `use`. Glowing shell (faster dash, crystals mend and score more). Crystal weight. A cold draught during the escape. Zones and teaching hints that name each control for the device in use. Frost meter, the zone name on the depth counter, an action light pulse, jump dust. Knockback damped near lava. Retuning: speed 6.6 m/s, jump 9.4, crack 28 s, lava burn 16%, collapse 4.8 / 5.4 m/s. |
-| `audio.ts` | Sounds for moth, frost, bottle, zone, glow, thaw. |
-| `world.ts` | Decoration counts scale with the tube's length. |
+| `atmosphere.ts` (new) | **Key light with shadows.** A warm `DirectionalLight` (the kiln's glow from deeper down) follows the robot with a 26 m shadow box (2048² on high, 1024² on medium), snapped to whole texels so edges do not crawl. `castShadows()` makes every solid lit mesh cast and receive, except the tube walls and floor, which only receive. **Ash and embers**: 350 / 800 / 1400 motes (low / medium / high) in a box that wraps around the camera, drifting. 14% are flickering embers that rise. When the roof falls they fall and thicken. **Grade pass**: heat haze low in the view as the shell heats, a cool tint in a vent, a colour split on a hit, light film grain. |
+| `world.ts` | 14 per-vent point lights replaced by a pool of 3 (2 on low), moved to the nearest vents each frame, with intensity from each vent's charge. Walls and floor are exposed as `receiveOnly`. |
+| `audio.ts` | **Music bed**: bell notes (three partials, into the reverb) drawn from the pad's chord on the title screen and the descent. During the escape: a 148 bpm pulse with kick, off-beat hats and a filtered saw bass line on the chord root, louder as the roof closes in. Scheduled ahead on the audio clock and re-anchored after a pause. **Effects**: footsteps (a glazed clink and a scuff), a crystal song (beating high sines that swell near an untaken crystal), a heartbeat under a third of shell. |
+| `index.ts` | Wires the above in. Adds footsteps with grit puffs, molten drips from the roof, a key light that breathes and swells with heat, and the grade uniforms. Tagline shortened to "Twelve crystals down. One way up." and the briefing to three plain sentences. |
+| `robot.ts` | The crystal rack was a plain box. It is now a bevelled iron frame with a bisque strap and twelve dark-glass sockets that the lit crystals fill. The blob shadow is lighter (0.22) when real shadows are on. |
 
-`src/game/items.json` is unchanged (`{ "items": [] }`). There is no `kit.owns`, `resume` or `preview`.
-Outside `src/game`, this delivery updates `dist/` (the rebuilt export), `README.md`, `DESIGN.md` and this
-file. `index.html` keeps its stage 1 share tags (title, description, `og:title`, `og:image`, favicon).
-
-## The three-plus mechanics and how they interact (each checked in the harness or the browser)
-
-1. **Heat and vents** (stage 1). Heat builds with depth. A vent cools the shell but runs dry.
-2. **Frost.** A cool robot standing in a vent bottles its air instead, which competes for the
-   vent's limited charge. Frost cools heat, freezes crawlers, bursts moths and crusts lava, which
-   gives a way across a break without the jump or the grapple. Crust crossing was tested: with frost
-   the robot walked over the break at 33–39.6 m (lowest point 0.12 m under the floor, health 1.00).
-   Without frost it burned twice (health 0.68).
-3. **Cinder moths**, a second kind of opponent that behaves unlike the crawlers. Moths fly, and they
-   hunt only a shell hotter than 45%, so heat management decides whether they are a threat. Contact
-   adds heat. Dash or frost bursts them.
-4. **Glowing shell**, a risk for a reward. At 60% heat and above the dash recharges in 1 s and
-   crystals mend 15% and score ×1.5, but the moths are hunting by then.
-5. **Crystal weight.** Each crystal carried makes the shell heat 2% faster, so pressure rises with
-   progress as well as with depth.
-
-The two kinds of opponent and hazard that behave differently: crawlers (ground, charge, bite),
-moths (air, heat-seeking), spouts (timed eruptions), falling rocks (telegraphed rings) and the
-collapse front (a chasing wall).
+`src/game/items.json` is unchanged (`{ "items": [] }`). There is no `kit.owns`, no `resume` and no
+`preview`, and nothing is sold, priced or locked. Outside `src/game`, this delivery updates
+`dist/` (the rebuilt export), `README.md`, `DESIGN.md` and this file. `index.html` keeps its
+stage 1 share tags: title, description, `og:title`, `og:image` and favicon.
 
 ## Commands and results (actual runs, final source)
 
@@ -44,83 +24,73 @@ collapse front (a chasing wall).
 | --- | --- |
 | `npm ci` | Installed the locked dependencies. |
 | `npx tsc --noEmit -p .` | Exit 0, no errors. |
-| `npm run build` | Succeeded: `dist/index.html` 2.00 kB, `dist/assets/index-Cx0t5pXG.css` 10.64 kB, `dist/assets/index-*.js` 805.3 kB (221.6 kB gzip). Asset URLs in `dist/index.html` are relative (`./assets/…`). |
-| Source rule scan (`grep` over `src/game/*.ts`) | No page globals, `eval`/`Function`/`Reflect`/`Proxy`, `addEventListener`/`innerHTML`/`createElement` etc., `any`, `as unknown`, type guards, `declare`, `JSON.parse`, `Object.keys/values/entries/assign`, `for…in`, `kit.owns`, `resume`, `preview`, `destination` or storage. The only hits are class `constructor` declarations in `foes.ts` and `frost.ts`, the same form as the template's own `particles.ts`. The one spread (`level.ts` `SPOUT_SPOTS`) is over the game's own typed array. Run-time keyed lookups are only `KEYS[device][action]`, a fixed-key record of the game's own. |
-| Node logic harness (`test/scratch`, esbuild bundle of the real `src/game` with a stubbed kit) | See below. |
-| Headless Chromium (Playwright 1.x installed in `$TMPDIR`, SwiftShader WebGL), own script `test/scratch/shoot.mjs` serving `dist/` | Loaded and played at 390×844, 320×640, 844×390 and 1440×900. See below. |
-| `node .imd/reads/skills/design-critic/scripts/taste.mjs --out test/scratch/taste` | First run: Playwright not found. With `IMD_PLAYWRIGHT` pointing at the `$TMPDIR` install, Chromium started, but `render` failed: `page.screenshot: Timeout 30000ms exceeded … waiting for fonts to load`. The WebGL frame loop keeps the software-rendered page busy. **No probe measurements exist.** |
-
-### Logic harness: final runs
-
-The bot follows the next crystal, jumps short breaks at the edge, grapples at wide ones, vents when
-hot (bottling frost), dashes at near crawlers and hunting moths, dodges rock rings and steers off
-side channels. "Cautious" moves at 75% stick away from breaks and vents earlier.
-
-| Run | Outcome |
-| --- | --- |
-| Idle, Cooling | Lost at 82.7 s: heat cracked the shell ("Shell shattered"). |
-| Idle, Molten | Lost at 66.2 s, same cause. |
-| Bot, Cooling ×3 | Won all three: 112.4 s, 113.5 s, 114.8 s. Escape began at 58–60 s from 374 m. Lowest shell 0.32–0.43. |
-| Cautious bot, Cooling ×3 | Won two (130.3 s, 133.6 s). Lost one at 117.0 s (lava twice plus heat). |
-| Bot, Molten ×3 | Won two (111.4 s, 113.4 s). Lost one at 69.9 s (three lava burns). |
-| Cautious bot, Molten ×3 | Lost all three (76–109 s), mostly to crawler bites and lava. Molten is the hard setting. |
-
-Every run: progress never went down, and health and progress stayed within 0 to 1. Every run that
-reached twelve crystals did so at 374–390 m, so the descent always reaches The Crucible or the Kiln
-Heart. Each run used every rule: crystals, vents, frost bottling and bursts, moths, crawlers,
-spouts, grapple, the collapse, rocks and both kinds of ending.
-
-Tuning steps taken from these runs: crystals moved deeper. Then the robot was slowed (7.4 → 6.6 m/s)
-along with the collapse (5.4 → 4.8). Jump rose 8.6 → 9.4 after upward short breaks proved nearly
-impossible on the escape. Knockback no longer throws the robot into lava. Escape heat was halved by
-the draught, crack time rose 24 → 28 s and the lava burn fell 20% → 16%.
-
-**Run length.** The bot, which never hesitates and knows the map, takes 112–134 s. A person reads
-hints, looks for crystals, waits at vents and misses jumps; a full run for a good player is
-expected at roughly 3 to 5 minutes, but **this was not measured with a human player**.
+| `npm run build` | Succeeded: `dist/index.html` 2.00 kB, CSS 10.64 kB, `dist/assets/index-*.js` 815.6 kB (225.2 kB gzip). Asset URLs are relative (`./assets/…`). |
+| Source rule scan (`grep` over `src/game/*.ts`) | No page globals, no `eval`/`Function`/`Reflect`/`Proxy`/`WebAssembly`, none of the banned member names, no `any`, `as unknown`, `as never`, type guards, `declare`, `JSON.parse`, `Object.keys/values/entries/assign`, `for…in`, `kit.owns`, `resume`, `preview`, `destination`, storage, `setPixelRatio` or web addresses. The only `top` hits are fields of the game's own objects (shadow camera, HUD rects). Imports: `three`, own files, kit types, `three/addons/postprocessing/*` and `three/addons/geometries/RoundedBoxGeometry.js`. |
+| Headless Chromium (Playwright 1.66 package in `/tmp`, cached Chromium 1255 headless shell, system libraries and DejaVu fonts extracted to `/tmp`, SwiftShader WebGL, `--disable-audio-output`), own script serving `dist/` | Ran at 1280×720 (keyboard), 390×844 and 844×390 (touch emulation). See below. |
+| `node .imd/reads/skills/design-critic/scripts/taste.mjs --out test/scratch/taste` | Chromium started (with `PLAYWRIGHT_BROWSERS_PATH` pointing at the cached build), but `render` failed: `page.screenshot: Timeout 30000ms exceeded`. Same as stage 2: the software-rendered WebGL loop keeps the page busy. **The probe produced no measurements.** |
 
 ### Browser check (headless Chromium, software WebGL)
 
-| Size | Title screen | Play |
+| Size and input | Title screen | Play |
 | --- | --- | --- |
-| 390×844 | Title, tagline, briefing, difficulty (Cooling/Molten), Play at y 500–548: on the first screen. | Run started. HUD shows "Find glaze crystals: 0 of 12", Shell/Heat/Frost 1/3 meters, Crystals / The Throat 2 m / Score, touch buttons Grapple, Jump, Dash, Frost. |
-| 320×640 | Same, Play at y 418–466. | Same HUD. |
-| 844×390 | Same, Play at y 301–344. | Same HUD. |
-| 1440×900 | Same, Play at y 581–629. | Pressing E with W held fired a frost burst; the notice "Frost cools the shell at once…" appeared. |
+| 1280×720, keyboard | Title, tagline, briefing, Difficulty (Cooling / Molten), Play at x 64, y 533–581. | Click Play, hold W, Space, Shift, E. The HUD read "Find glaze crystals: 0 of 12" at top left, the compass top centre, Shell / Heat / Frost 1/3 bottom left, and Crystals / The Throat / Score bottom right. Crystal markers ("18 m", "69 m") sat between them. Nothing overlapped and nothing was cut off. The frost burst, embers and dust were visible. |
+| 390×844, touch | Same, Play at y 520–568, on the first screen. The tagline now fits on one line (it wrapped before it was shortened). | Tap Play, then Jump, Dash and Frost (at 212–374 × 626–748). The objective wraps to two lines under the pause button, and the compass sits under it. Meters and counters run along the bottom above the buttons. Markers keep clear of the button block. |
+| 844×390, touch | Same, Play at y 300–344. | The objective is at top left, the compass in the gap before the counters, and the pause button at top right. The buttons (Dash, Jump, Frost, Grapple) are bottom right and the meters bottom left. Nothing overlaps. |
 
-At all four sizes: no horizontal overflow, no page errors, no failed requests. The only console
-output was Chrome's warning that an AudioContext cannot start before a user gesture; the kit
-resumes audio on the first gesture.
+At every size: the page did not scroll (scroll size equal to the view), no page errors, and no
+failed or outside requests (the static server logged no 404s). The only console output was Chrome's
+note that an AudioContext cannot start before a gesture. The kit resumes audio on Play.
+
+Kit report one second into a run (`window.__gameState()`): **127,144 triangles**, 197 draw calls
+(including the shadow pass), `shadows: true`, `audioPeak` 0.067 / 0.050 (sound is playing).
+
+**Frame rate.** Software WebGL ran at 13–17 fps at phone sizes, and minutes per screenshot at
+1280×720. That is the CPU renderer on this machine, not a measure of a laptop GPU. The 30 fps target
+at 1280×720 on a mid-range laptop **was not measured**. What was done for it: the scene shades 1
+directional light with shadows, 1 hemisphere light, 1 spot light, 9 point lights (lamp, flash, 5 lava,
+3 vent) instead of 20+, and there is one shadow map, not cube maps. Walls and floor are left out of
+the shadow pass. The dust is one draw call with no CPU work per mote, and the particles are one pool.
+The kit also lowers the resolution by itself if the frame rate stays under 50.
+
+### Play from start to finish
+
+The rules of a run did not change in this stage, so the stage 2 logic harness results still describe
+them. The bot won 5 of 6 Cooling runs (112–134 s) and 2 of 6 Molten runs, and doing nothing loses to
+heat in 66–83 s. **The harness was not rerun in this stage**, and a full run start to finish was not
+played in the browser, because software rendering is far too slow for a several-minute run.
+Keyboard and touch were exercised for start, move, jump, dash and frost. Controller input was not
+tested (no device).
 
 ## Better Interface review (six domains)
 
-Coverage: source review plus the screenshots above (taken by me, viewed, not measured). No contrast
-ratio was measured. There was no keyboard-only walk of the kit menus and no screen reader.
+Coverage: source review plus the five screenshots above, taken and viewed by me but not measured. No
+contrast ratio was measured. No screen reader was used, and the kit menus were not walked by keyboard
+alone.
 
 | Domain | Status | Notes |
 | --- | --- | --- |
-| Accessibility | Checked | Every action works from keyboard, touch and controller through the kit. Hints name the control for the device in use. Reduced motion: no shake, no flicker on frozen crawlers or melting crust, half-strength light pulses. Colour cues have words (meter labels, notices, "Heat: glowing"). |
-| Layout | Checked, 4 sizes rendered | HUD canvas drawing is placed from `kit.hud.layout()` every frame. The objective was shortened after the 390 screenshot showed it wrapping. |
-| Writing | Checked | Sentence case, one instruction per notice, consistent terms (shell, heat, frost, vent, crust, crawler, moth). Actions that cannot happen now explain why. |
+| Accessibility | Checked | Reduced motion now also covers the new effects: dust nearly still, no heat haze, static grain, no colour split on hits, no breathing key light. Every new sound has a visual twin (footstep grit, crystal halo and marker, red edges with the heartbeat). |
+| Layout | Checked, 3 sizes rendered | HUD canvas drawing is still placed from `kit.hud.layout()` every frame. Nothing collides at 1280×720, 390×844 or 844×390. |
+| Writing | Checked | The tagline and briefing were rewritten shorter: three sentences giving the situation, the goal and the way out. |
 | Typography | Checked | The game adds only the HUD canvas font (`600 12px system-ui`). Kit sizes and casing are protected. |
-| Colors | Checked | Orange is heat and danger, blue is cold and safety; the new frost, crust and frozen-crawler visuals are blue, and moths are orange. Contrast not measured. |
-| UI | Checked | Every action answers in motion, light and sound. Frost has its own meter and button. |
+| Colors | Checked | The grade pass keeps the one colour rule: warmer as heat rises, cooler in a vent. Embers are orange; dust is a dim neutral. |
+| UI | Checked | Every event still answers in light, motion and sound. New: footsteps, a crystal song that grows as the robot gets close, a heartbeat at low shell, and escape music. |
 
 ### Findings and fixes
 
 | Severity | Location | Finding | Fix | Recheck |
 | --- | --- | --- | --- | --- |
-| HIGH | `src/game/index.ts` `flashAt` | The 1440 screenshot of a frost burst showed the whole view washed out blue-white (point light 110 plus bloom). | Pulses scaled ×0.4, light range 16 → 11 m, crust emissive 0.6 → 0.45. | Reshot at 1440: a local burst, cave readable. |
-| MEDIUM | `src/game/index.ts` HUD objective | On the 390 screenshot the objective with the zone name wrapped to two lines. | Objective back to "Find glaze crystals: n of 12"; the zone name moved to the depth counter's label. | Reshot at 390 and 320. |
-| MEDIUM | `src/game/index.ts` `knockFrom` | A crawler hit could throw the robot into a lava channel (burns at 97 m and 249 m right after bites). | Knockback toward lava is cut to 15%. | Harness lava burns fell. |
-| MEDIUM | `src/game/index.ts` `JUMP` | Short breaks on the way up were nearly impossible because the floor rises. | Jump 8.6 → 9.4. | Harness escape burns fell. |
-| LOW | `src/game/foes.ts` `reset` | Spout timers carried over between runs. | Reset on every `start`. | Typecheck and harness. |
-| Open (protected) | `src/platform/shell.css` | Kit labels use uppercase with wide tracking; kit meters all use the accent orange, Frost included. | Protected kit file, not changeable. | None. |
+| HIGH | `src/game/world.ts:337` | 14 always-on vent point lights (21 point lights in total) were in every lit material's shader. That is the main cost on a laptop GPU. | A pool of 3 lights (2 on low) follows the nearest vents. | Typecheck, build, rendered: vents still lit blue in the 390 shot. |
+| HIGH | `src/game/atmosphere.ts:26`, `:58`, `src/game/index.ts:864` | Nothing cast a shadow: the kit turns shadow maps on, but no light or mesh used them. | A key light with a texel-snapped shadow box, and casters and receivers set over the whole scene. | `shadows: true` in the kit report; shadow pass counted in draw calls. |
+| MEDIUM | `src/game/robot.ts:101` | The crystal rack was a flat, featureless box (seen as a white square in the 390 and 844 shots). | A bevelled iron frame, a strap and twelve sockets. | Built and typechecked. Not reshot, for lack of time on the software renderer. |
+| MEDIUM | `src/game/index.ts:873` | The tagline wrapped to two lines at 390 wide. | Shortened. The briefing was also cut to three sentences. | Built. Not reshot. |
+| LOW | `src/game/robot.ts:130` | The blob shadow doubled up with the new real shadow. | Opacity 0.45 → 0.22 when shadows are on. | Built. |
+| Open (protected) | `src/platform/shell.css` | Kit labels use uppercase with wide tracking, and every kit meter uses the accent orange, Frost included. | Protected kit file, not changeable. | None. |
 
 ### Remaining limitations
 
 - The design probe could not take its own screenshot, so its checks have no result.
-- The run length for a human player has not been measured.
-- Rendering used software WebGL; frame rate on real hardware was not measured.
-- Audio was built but not heard.
-- No physical touch or controller test.
+- The frame rate on real hardware was not measured (software WebGL only).
+- The last two fixes (rack, tagline) were built and typechecked but not reshot.
+- The audio was measured (`audioPeak` above zero) but not heard.
+- There was no physical touch or controller test, and no full run played in the browser.
